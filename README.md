@@ -20,6 +20,8 @@ Durum çubuğundaki **UTF-8 · LF** gibi görünen düğmeden dosyanın kodlamas
 
 Python tamamlamasında `Path · pathlib` gibi modül adıyla görünen öneriler gerekli importu da ekler. **Ctrl+Z**, tamamlamayı ve importu birlikte geri alır. Proje ve Python ortamındaki kaynaklardan gelen öneriler arka plandaki tarama tamamlandığında görünür.
 
+Tür açıklamalarında sınıf önerisi `Path`, çağrı konumunda `Path()` olarak eklenir. Mevcut `from typing import List` satırına `Optional` eklenirse sonuç `from typing import List, Optional` olur. Tamamlama listesinde yerel parametreler ve değişkenler, ardından dosyada tanımlanan ve kullanılan isimler öne çıkar. Otomatik import önerileri bunların ardından gelir; aynı adlı önerilerde zaten kullanılan modül önceliklidir.
+
 `values: List[int]` gibi bir tanımda import eksikse imleci `List` üzerine getirip **Ctrl+.** veya sağ tık menüsündeki **Hızlı düzeltmeler…** komutunu kullanın. Önerilen `from typing import List` satırını seçerek ekleyebilirsiniz. Aynı işlem `Dict`, `Optional` ve diğer bilinen türler için de kullanılabilir.
 
 JSON, YAML, HTML, CSS, JavaScript ve TOML dosyaları otomatik renklendirilir. HTML'de `<di` yazıp öneriyi seçerek etiket ekleyin veya Ctrl+Space ile önerileri açın. `html5`, `a`, `img`, `link`, `form`, `input`, `table` ve `script` kısaltmaları Tab ile genişler. Tab sonraki düzenlenebilir alana geçer.

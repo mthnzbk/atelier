@@ -218,18 +218,28 @@ class LanguageFeatures:
             before = cursor.block().text().encode(
                 'utf-16-le')[:cursor.positionInBlock() * 2].decode('utf-16-le', 'ignore')
             prefix = re.search(r'\w*$', before).group()
+            snippets = []
             if prefix:
                 for key in templates_for(doc.language):
                     if key.startswith(prefix):
-                        row = QListWidgetItem(key + '  · şablon')
-                        row.setData(Qt.ItemDataRole.UserRole, {'label': key, '_snippet': key})
-                        popup.addItem(row)
+                        snippets.append({'label': key, '_snippet': key})
             proposals = self.auto_import.suggestions(doc, editor, before, prefix, items) if doc.language == 'python' else []
-            for data in [*items[:150], *proposals]:
+            candidates = [*snippets, *items, *proposals]
+            if doc.language == 'python':
+                from atelier.languages.completion import rank_completions
+                source = editor.toPlainText()
+                end = len(source.encode('utf-16-le')[:cursor.position() * 2].decode('utf-16-le'))
+                candidates = rank_completions(candidates, source, end - len(prefix), end)
+            for data in candidates[:180]:
                 if data.get('insertTextFormat', 1) == 2:
                     continue
                 label = data['label']
-                for edit in data.get('additionalTextEdits') or ():
+                if data.get('_snippet'):
+                    label += '  · şablon'
+                if data.get('_import_module'):
+                    label += '  ·  ' + data['_import_module']
+                additional_edits = [] if data.get('_import_module') else data.get('additionalTextEdits') or []
+                for edit in additional_edits:
                     match = re.match(r'^\s*(?:from\s+([\w.]+)\s+import\s+|import\s+([\w.]+))',
                                      edit.get('newText', ''))
                     if match:
@@ -590,7 +600,7 @@ class LanguageFeatures:
                         'command': command['command'], 'arguments': command.get(
                             'arguments', [])}, lambda result: self.apply_workspace_edit(result) if result and (
                         'changes' in result or 'documentChanges' in result) else None)
-        from atelier.languages.python_tools import missing_imports, import_insertion_line
+        from atelier.languages.python_tools import missing_imports, import_edits
         word = QTextCursor(cursor)
         word.select(QTextCursor.SelectionType.WordUnderCursor)
         name = word.selectedText()
@@ -600,10 +610,9 @@ class LanguageFeatures:
             if candidates:
                 statements.update(f'from {module} import {symbol}' for symbol, module, _ in self.auto_import.rows
                                   if symbol == name)
-                position = {'line': import_insertion_line(doc.editor.toPlainText()), 'character': 0}
-                actions = [dict(title=statement, edit={'changes': {doc.uri: [{
-                    'range': {'start': position, 'end': position}, 'newText': statement + '\n'
-                }]}}) for statement in sorted(statements)]
+                actions = [dict(title=statement, edit={'changes': {
+                    doc.uri: import_edits(doc.editor.toPlainText(), statement)
+                }}) for statement in sorted(statements)]
                 received(actions)
                 return
         except (SyntaxError, OSError, ValueError):

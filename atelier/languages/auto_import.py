@@ -4,7 +4,7 @@ import re
 
 from PySide6.QtCore import QProcess, QTimer, Signal
 
-from atelier.languages.python_tools import COMMON, import_insertion_line
+from atelier.languages.python_tools import COMMON, import_edits, parse_import_header
 from atelier.projects.environments import clean_environment
 from atelier.runtime.paths import worker_script
 
@@ -56,15 +56,6 @@ class AutoImportIndex(QProcess):
             self.timeout.start()
         source = editor.toPlainText()
         lines = source.split('\n')
-        try:
-            line = import_insertion_line(source)
-        except SyntaxError:
-            try:
-                line = import_insertion_line('\n'.join(lines[:editor.textCursor().blockNumber()]))
-            except SyntaxError:
-                line = next((index for index, text in enumerate(lines)
-                             if text.strip() and not text.lstrip().startswith('#')), 0)
-        position = {'line': line, 'character': 0}
         existing = {item['label'].split('(')[0] for item in ordinary if 'label' in item}
         existing.update(match[1] for match in re.finditer(r'^\s*(?:class|def)\s+(\w+)', source, re.MULTILINE))
         choices = {}
@@ -82,11 +73,15 @@ class AutoImportIndex(QProcess):
                 choices[(name, statement)] = kind
         result = []
         source_lines = {text.strip() for text in lines}
+        parsed = parse_import_header(source)
         for (name, statement), kind in sorted(choices.items(), key=lambda row: (row[0][0] != prefix, row[0])):
             if statement in source_lines:
                 continue
-            result.append(dict(label=name, kind=kind, detail=statement, additionalTextEdits=[
-                {'range': {'start': position, 'end': position}, 'newText': statement + '\n'}]))
+            edits = import_edits(source, statement, parsed=parsed)
+            if not edits:
+                continue
+            result.append(dict(label=name, kind=kind, detail=statement, _import_module=statement.split()[1],
+                               additionalTextEdits=edits))
             if len(result) == 30:
                 break
         return result

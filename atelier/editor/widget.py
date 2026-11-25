@@ -415,9 +415,17 @@ class Editor(MultiCursorMixin, QPlainTextEdit):
         suffix = self.toPlainText().encode('utf-16-le')[cursor.selectionEnd()*2:].decode('utf-16-le', 'ignore')
         line_prefix = cursor.block().text().encode('utf-16-le')[:(cursor.selectionStart()-cursor.block().position())*2].decode('utf-16-le', 'ignore')
         import_context = re.match(r'^\s*(?:from\s+\S*|import\s+|from\s+\S+\s+import\s+)', line_prefix)
-        if callable_item and value.endswith('()') and (suffix.lstrip().startswith('(') or import_context):
+        type_context = False
+        if self.language == 'python' and callable_item:
+            from atelier.languages.completion import is_type_context
+            source = self.toPlainText()
+            start = len(source.encode('utf-16-le')[:cursor.selectionStart() * 2].decode('utf-16-le'))
+            end = len(source.encode('utf-16-le')[:cursor.selectionEnd() * 2].decode('utf-16-le'))
+            type_context = is_type_context(source, start, end)
+        reference_context = bool(import_context or type_context)
+        if callable_item and value.endswith('()') and (suffix.lstrip().startswith('(') or reference_context):
             value = value[:-2]
-        add_call = callable_item and '(' not in value and not suffix.lstrip().startswith('(') and not import_context
+        add_call = callable_item and '(' not in value and not suffix.lstrip().startswith('(') and not reference_context
         if add_call:
             value += '()'
         start, end = cursor.selectionStart(), cursor.selectionEnd()
@@ -431,7 +439,7 @@ class Editor(MultiCursorMixin, QPlainTextEdit):
         cursor.insertText(value)
         if add_call or (callable_item and value.endswith('()')):
             cursor.movePosition(QTextCursor.MoveOperation.PreviousCharacter)
-        elif callable_item and not import_context and suffix.startswith('('):
+        elif callable_item and not reference_context and suffix.startswith('('):
             cursor.movePosition(QTextCursor.MoveOperation.NextCharacter)
         cursor.setKeepPositionOnInsert(True)
         offset = units(value) - (end - start)
@@ -445,7 +453,7 @@ class Editor(MultiCursorMixin, QPlainTextEdit):
         cursor.endEditBlock()
         cursor.setKeepPositionOnInsert(False)
         self.setTextCursor(cursor)
-        if callable_item and not import_context:
+        if callable_item and not reference_context:
             self.signature_requested.emit()
 
     def offset(self, position):

@@ -50,8 +50,9 @@ def missing_imports(root,source,name=None,line=None):
     return sorted(candidates)
 
 
-def import_insertion_line(source):
-    tree=ast.parse(source);lines=source.splitlines(True)
+def import_insertion_line(source, tree=None):
+    tree = ast.parse(source) if tree is None else tree
+    lines = source.splitlines(True)
     position=tree.body[0].lineno-1 if tree.body else len(lines)
     for index,node in enumerate(tree.body):
         if index==0 and isinstance(node,ast.Expr) and isinstance(node.value,ast.Constant) and isinstance(node.value.value,str):
@@ -62,9 +63,78 @@ def import_insertion_line(source):
 
 
 def insert_import(source,statement):
-    lines=source.splitlines(True)
-    lines.insert(import_insertion_line(source),statement+'\n')
-    return ''.join(lines)
+    lines = source.splitlines(True)
+    changes = []
+    for edit in import_edits(source, statement):
+        region = edit['range']
+        offsets = []
+        for position in (region['start'], region['end']):
+            line, column = position['line'], position['character']
+            prefix = lines[line].encode('utf-16-le')[:column * 2].decode('utf-16-le') if line < len(lines) else ''
+            offsets.append(sum(map(len, lines[:line])) + len(prefix))
+        changes.append((*offsets, edit['newText']))
+    for start, end, value in sorted(changes, reverse=True):
+        source = source[:start] + value + source[end:]
+    return source
+
+
+def parse_import_header(source):
+    """Keep the valid prefix when the user is still writing a statement."""
+    fragment = source
+    while True:
+        try:
+            tree = ast.parse(fragment)
+            return tree, fragment
+        except SyntaxError as error:
+            shorter = ''.join(fragment.splitlines(True)[:max(0, (error.lineno or 1) - 1)])
+            if shorter == fragment:
+                shorter = ''
+            fragment = shorter
+
+
+def import_edits(source, statement, *, parsed=None):
+    """Return insertions which preserve comments and existing import formatting."""
+    requested = ast.parse(statement).body[0]
+    lines = source.splitlines(True)
+    tree, fragment = parsed if parsed is not None else parse_import_header(source)
+
+    def insertion(line, column, text):
+        position = {'line': line, 'character': column}
+        return {'range': {'start': position, 'end': position}, 'newText': text}
+
+    def column(node):
+        text = lines[node.end_lineno - 1].encode('utf-8')[:node.end_col_offset].decode('utf-8')
+        return len(text.encode('utf-16-le')) // 2
+
+    for node in tree.body:
+        if isinstance(node, type(requested)) and ast.dump(node, include_attributes=False) == ast.dump(requested, include_attributes=False):
+            return []
+        if (isinstance(requested, ast.ImportFrom) and isinstance(node, ast.ImportFrom)
+                and node.module == requested.module and node.level == requested.level
+                and all(alias.name != '*' for alias in node.names)):
+            aliases = {(alias.name, alias.asname) for alias in node.names}
+            missing = [alias for alias in requested.names if (alias.name, alias.asname) not in aliases]
+            if not missing:
+                return []
+            names = ', '.join(alias.name + (f' as {alias.asname}' if alias.asname else '') for alias in missing)
+            last = node.names[-1]
+            closing_line = lines[node.end_lineno - 1]
+            if node.lineno != node.end_lineno and closing_line.lstrip().startswith(')'):
+                first = node.names[0]
+                indentation = lines[first.lineno - 1][:first.col_offset]
+                if indentation.strip():
+                    indentation = closing_line[:len(closing_line) - len(closing_line.lstrip())] + '    '
+                between = ''.join(lines[last.end_lineno - 1:node.end_lineno - 1])
+                between = between[len(lines[last.end_lineno - 1].encode('utf-8')[:last.end_col_offset].decode('utf-8')):]
+                changes = []
+                if not between.lstrip().startswith(','):
+                    changes.append(insertion(last.end_lineno - 1, column(last), ','))
+                changes.append(insertion(node.end_lineno - 1, 0, f'{indentation}{names},\n'))
+                return changes
+            return [insertion(last.end_lineno - 1, column(last), ', ' + names)]
+    line = import_insertion_line(fragment, tree)
+    prefix = '\n' if line == len(lines) and lines and not lines[-1].endswith('\n') else ''
+    return [insertion(line, 0, prefix + statement + '\n')]
 
 
 def code_changes(root,path,kind,name=None,start=0,end=0):

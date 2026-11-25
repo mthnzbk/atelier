@@ -121,6 +121,73 @@ class StudioIntegration(unittest.TestCase):
         self.assertEqual(editor.viewportMargins().left(), editor.gutter_width())
         self.assertFalse(editor.gutter.grab().isNull())
 
+    def test_completion_type_context_and_import_merge(self):
+        from PySide6.QtWidgets import QListWidgetItem
+        from atelier.languages.python_tools import import_edits
+
+        editor = self.window.editor
+
+        def accept(source):
+            editor.setPlainText(source)
+            cursor = editor.textCursor()
+            cursor.setPosition(len(source.encode('utf-16-le')) // 2)
+            editor.setTextCursor(cursor)
+            item = QListWidgetItem('Path')
+            item.setData(Qt.ItemDataRole.UserRole, dict(
+                label='Path', kind=7))
+            editor.accept_completion(item)
+            return editor.toPlainText()
+
+        for source in ('value: Pa', 'def read(value: Pa', 'def read() -> Pa',
+                       'value: list[Pa', 'class Child(Pa'):
+            with self.subTest(source=source):
+                self.assertEqual(source[:-2] + 'Path', accept(source))
+        for source in ('value = Pa', 'value = {"key": Pa', 'value = data[1:Pa',
+                       'callback = lambda arg: Pa', 'def read(value=Pa'):
+            with self.subTest(source=source):
+                self.assertEqual(source[:-2] + 'Path()', accept(source))
+        source = '"""Module docs."""\nfrom __future__ import annotations\nfrom typing import List  # keep\nvalue: Opt'
+        editor.setPlainText(source)
+        cursor = editor.textCursor()
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        editor.setTextCursor(cursor)
+        item = QListWidgetItem('Optional')
+        item.setData(Qt.ItemDataRole.UserRole, dict(
+            label='Optional', kind=0, additionalTextEdits=import_edits(source, 'from typing import Optional')))
+        editor.accept_completion(item)
+        self.assertEqual(source.replace('List  # keep', 'List, Optional  # keep')[:-3] + 'Optional',
+                         editor.toPlainText())
+        editor.undo()
+        self.assertEqual(source, editor.toPlainText())
+        self.assertEqual([], import_edits(editor.toPlainText().replace('List  #', 'List, Optional  #'),
+                                         'from typing import Optional'))
+        from atelier.languages.python_tools import insert_import
+        multiline = 'from typing import (\n    List  # keep\n)\n'
+        self.assertEqual('from typing import (\n    List,  # keep\n    Optional,\n)\n',
+                         insert_import(multiline, 'from typing import Optional'))
+        alias = 'from typing import List as Existing\n'
+        self.assertEqual('from typing import List as Existing, Optional\n',
+                         insert_import(alias, 'from typing import Optional'))
+
+    def test_completion_prefers_scope_and_used_modules(self):
+        from atelier.languages.completion import rank_completions
+
+        source = ('from pathlib import PurePath\nproject_value = 1\n'
+                  'def calculate(parameter):\n    local_value = 2\n    local_value\n    par')
+        items = [
+            dict(label='print', kind=3),
+            dict(label='Path', _import_module='zipfile', additionalTextEdits=[{}]),
+            dict(label='project_value', kind=6),
+            dict(label='PurePath', kind=7),
+            dict(label='parameter', kind=6),
+            dict(label='local_value', kind=6),
+            dict(label='Path', _import_module='pathlib', additionalTextEdits=[{}]),
+        ]
+        result = rank_completions(items, source, len(source) - 3, len(source))
+        self.assertEqual(['local_value', 'parameter', 'project_value', 'PurePath', 'print', 'Path', 'Path'],
+                         [item['label'] for item in result])
+        self.assertEqual('pathlib', result[-2]['_import_module'])
+
     def test_missing_typing_import_quick_fix_and_completion(self):
         window = self.window
         doc = self.file('type_hints.py', 'values: List[int] = []\n')
