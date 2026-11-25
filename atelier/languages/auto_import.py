@@ -78,8 +78,8 @@ class AutoImportIndex(QProcess):
                 choices.setdefault((name, f'from {module} import {name}'), kind)
         for name, statement in COMMON.items():
             if name.startswith(prefix) and name not in existing:
-                kind = 7 if name[0].isupper() and name not in ('Any', 'Optional', 'Callable') else 0
-                choices.setdefault((name, statement), kind)
+                kind = 7 if name[0].isupper() and not statement.startswith('from typing import ') else 0
+                choices[(name, statement)] = kind
         result = []
         source_lines = {text.strip() for text in lines}
         for (name, statement), kind in sorted(choices.items(), key=lambda row: (row[0][0] != prefix, row[0])):

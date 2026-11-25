@@ -9,11 +9,23 @@ COMMON={'Path':'from pathlib import Path','PurePath':'from pathlib import PurePa
         'Optional':'from typing import Optional','Any':'from typing import Any','Callable':'from typing import Callable',
         'json':'import json','os':'import os','sys':'import sys','re':'import re','math':'import math','time':'import time',
         'subprocess':'import subprocess','shutil':'import shutil','threading':'import threading','asyncio':'import asyncio'}
+COMMON.update({name: f'from typing import {name}' for name in (
+    'List', 'Dict', 'Tuple', 'Set', 'FrozenSet', 'Union', 'Iterable', 'Iterator',
+    'Sequence', 'Mapping', 'MutableMapping', 'Generator', 'Type', 'TypeVar',
+    'Literal', 'Protocol', 'TypedDict', 'Final', 'ClassVar', 'Generic', 'Self',
+    'Awaitable', 'Coroutine', 'NamedTuple', 'NoReturn', 'TYPE_CHECKING',
+)})
 
 
-def missing_imports(root,source):
+def missing_imports(root,source,name=None,line=None):
     tree=ast.parse(source)
-    missing={message.message_args[0] for message in Checker(tree).messages if message.__class__.__name__=='UndefinedName'}
+    missing={message.message_args[0] for message in Checker(tree).messages
+             if message.__class__.__name__=='UndefinedName'
+             and (line is None or message.lineno == line + 1)}
+    if name is not None:
+        missing.intersection_update({name})
+    if not missing:
+        return []
     candidates={(name,COMMON[name]) for name in missing if name in COMMON}
     candidates.update((name,'import '+name) for name in missing if name in sys.stdlib_module_names)
     count=0

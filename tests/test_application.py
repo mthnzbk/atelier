@@ -121,6 +121,32 @@ class StudioIntegration(unittest.TestCase):
         self.assertEqual(editor.viewportMargins().left(), editor.gutter_width())
         self.assertFalse(editor.gutter.grab().isNull())
 
+    def test_missing_typing_import_quick_fix_and_completion(self):
+        window = self.window
+        doc = self.file('type_hints.py', 'values: List[int] = []\n')
+        editor = doc.editor
+        cursor = editor.textCursor()
+        cursor.setPosition(len('values: Li'))
+        editor.setTextCursor(cursor)
+        self.wait(lambda: any("List" in problem['message'] for problem in doc.diagnostics))
+        with patch.object(QInputDialog, 'getItem', return_value=('from typing import List', True)):
+            window.actions['code_actions'].trigger()
+        self.assertEqual('from typing import List\nvalues: List[int] = []\n', editor.toPlainText())
+        self.wait(lambda: not any('List' in problem['message'] for problem in doc.diagnostics))
+        editor.undo()
+        self.assertEqual('values: List[int] = []\n', editor.toPlainText())
+        editor.setPlainText('values: Lis')
+        cursor = editor.textCursor()
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        editor.setTextCursor(cursor)
+        window.complete(doc)
+        self.wait(lambda: any(item.text() == 'List  ·  typing'
+                              for item in [editor.popup.item(i) for i in range(editor.popup.count())]))
+        item = next(editor.popup.item(i) for i in range(editor.popup.count())
+                    if editor.popup.item(i).text() == 'List  ·  typing')
+        editor.accept_completion(item)
+        self.assertEqual('from typing import List\nvalues: List', editor.toPlainText())
+
     def test_completion_auto_import_is_a_single_undo(self):
         window = self.window
         (self.root / 'src').mkdir()

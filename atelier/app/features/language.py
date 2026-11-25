@@ -553,7 +553,9 @@ class LanguageFeatures:
 
     def code_actions(self):
         doc = self.current
-        if not doc or not self.lsp.initialized or doc.language != 'python':
+        if not doc or doc.language != 'python' or doc.large_file:
+            return
+        if not self.require_project_trust():
             return
         self.sync_document(doc)
         cursor = doc.editor.textCursor()
@@ -588,6 +590,27 @@ class LanguageFeatures:
                         'command': command['command'], 'arguments': command.get(
                             'arguments', [])}, lambda result: self.apply_workspace_edit(result) if result and (
                         'changes' in result or 'documentChanges' in result) else None)
+        from atelier.languages.python_tools import missing_imports, import_insertion_line
+        word = QTextCursor(cursor)
+        word.select(QTextCursor.SelectionType.WordUnderCursor)
+        name = word.selectedText()
+        try:
+            candidates = missing_imports(self.root, doc.editor.toPlainText(), name=name, line=cursor.blockNumber())
+            statements = {statement for _, statement in candidates}
+            if candidates:
+                statements.update(f'from {module} import {symbol}' for symbol, module, _ in self.auto_import.rows
+                                  if symbol == name)
+                position = {'line': import_insertion_line(doc.editor.toPlainText()), 'character': 0}
+                actions = [dict(title=statement, edit={'changes': {doc.uri: [{
+                    'range': {'start': position, 'end': position}, 'newText': statement + '\n'
+                }]}}) for statement in sorted(statements)]
+                received(actions)
+                return
+        except (SyntaxError, OSError, ValueError):
+            pass
+        if not self.lsp.initialized:
+            self.statusBar().showMessage('Hızlı düzeltmeler için dil sunucusunu başlatın.', 4500)
+            return
         self.lsp.request('textDocument/codeAction', {'textDocument': {'uri': doc.uri},
                                                      'range': {'start': {'line': start.blockNumber(), 'character': start.positionInBlock()}, 'end': {'line': end.blockNumber(), 'character': end.positionInBlock()}},
                                                      'context': {'diagnostics': [diagnostic for diagnostic in doc.diagnostics if start.blockNumber() <= diagnostic['range']['start']['line'] <= end.blockNumber()]}}, received)

@@ -158,6 +158,7 @@ class Document(QWidget):
         editor.signature_timer.timeout.connect(lambda: self.window.signature(self, editor))
         editor.hover_requested.connect(lambda pos: self.window.hover(self, editor, pos))
         editor.breakpoint_toggled.connect(lambda line: self.window.toggle_breakpoint(self, line))
+        editor.quick_fix_requested.connect(self.window.code_actions)
         editor.cursorPositionChanged.connect(lambda: self.cursor_changed(editor))
         editor.installEventFilter(self.window)
         self.editors.append(editor)

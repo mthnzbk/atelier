@@ -41,6 +41,7 @@ class Editor(MultiCursorMixin, QPlainTextEdit):
     signature_requested = Signal()
     hover_requested = Signal(object)
     breakpoint_toggled = Signal(int)
+    quick_fix_requested = Signal()
 
     def __init__(self):
         super().__init__()
@@ -88,6 +89,18 @@ class Editor(MultiCursorMixin, QPlainTextEdit):
         self.structure = document._structure
         self.structure.updated.connect(self.navigation_updated)
         self.navigation_updated()
+
+    def contextMenuEvent(self, event):
+        menu = self.createStandardContextMenu()
+        if self.language == 'python':
+            self.setFocus()
+            if not self.textCursor().hasSelection():
+                self.setTextCursor(self.cursorForPosition(event.pos()))
+            menu.addSeparator()
+            fix = menu.addAction('Hızlı düzeltmeler…')
+            fix.triggered.connect(self.quick_fix_requested)
+        menu.exec(event.globalPos())
+        menu.deleteLater()
 
     def setPlainText(self,text):
         self.secondary_cursors=[]
