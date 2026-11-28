@@ -137,7 +137,7 @@ class MiniMap(QWidget):
         document = self.editor.document()
         self.scale = min(3.0, max(0.00001, self.height() / max(1, document.blockCount())))
         self.cache = QPixmap(self.size())
-        self.cache.fill(self.editor.palette().window().color())
+        self.cache.fill(self.editor.palette().base().color())
         painter = QPainter(self.cache)
         step = max(1, document.blockCount() // max(1, self.height()))
         for number in range(0, document.blockCount(), step):
@@ -157,7 +157,7 @@ class MiniMap(QWidget):
 
     def paintEvent(self, event):
         painter = QPainter(self)
-        painter.fillRect(self.rect(), self.editor.palette().window())
+        painter.fillRect(self.rect(), self.editor.palette().base())
         document = self.editor.document()
         key = (
             document.revision(),
@@ -165,7 +165,7 @@ class MiniMap(QWidget):
             self.height(),
             tuple(
                 self.editor.structure.folded),
-            self.editor.palette().window().color().name())
+            self.editor.palette().base().color().name())
         if key != self.cache_key:
             self.cache_key = key
             self.build_image()
@@ -174,7 +174,9 @@ class MiniMap(QWidget):
         last = self.editor.cursorForPosition(
             self.editor.viewport().rect().bottomLeft()).blockNumber()
         painter.fillRect(0, int(first * self.scale), self.width(),
-                         max(5, int((last - first + 1) * self.scale)), QColor(124, 156, 255, 45))
+                         max(5, int((last - first + 1) * self.scale)), QColor(108, 158, 255, 28))
+        painter.setPen(self.editor.palette().mid().color())
+        painter.drawLine(0, 0, 0, self.height())
 
     def mousePressEvent(self, event):
         self.navigate(event)

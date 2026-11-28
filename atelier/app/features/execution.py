@@ -1,8 +1,7 @@
 """Main-window execution actions."""
-from pathlib import Path
-from PySide6.QtCore import Qt, QProcess
+from PySide6.QtCore import QProcess
 from PySide6.QtGui import QTextCursor
-from PySide6.QtWidgets import QTreeWidgetItem, QInputDialog
+from PySide6.QtWidgets import QInputDialog
 
 
 class ExecutionFeatures:
@@ -104,40 +103,3 @@ class ExecutionFeatures:
             if doc.editor.document().isModified() and not self.save(doc=doc, allow_format=False):
                 return False
         return True
-
-    def apply_coverage(self, rows):
-        self.coverage_data = {str(Path(row['path']).resolve()): {
-            **{line: True for line in row['executed']}, **{line: False for line in row['missing']}} for row in rows}
-        for doc in self.documents:
-            for editor in doc.editors:
-                editor.coverage_lines = dict(self.coverage_data.get(str(doc.path), {}))
-            doc.paint_diagnostics()
-        self.test_panel.coverage_tree.clear()
-        self.test_panel.coverage_tree.setVisible(bool(rows))
-        for row in rows:
-            count = len(row['executed']) + len(row['missing'])
-            item = QTreeWidgetItem(self.test_panel.coverage_tree,
-                                   [Path(row['path']).name,
-                                    f'{100 * len(row["executed"]) / count:.0f}%' if count else '—',
-                                       str(len(row['missing']))])
-            item.setData(
-                0,
-                Qt.ItemDataRole.UserRole,
-                (row['path'],
-                 row['missing'][0] -
-                    1 if row['missing'] else 0))
-
-    def toggle_coverage(self):
-        if any(editor.coverage_lines for doc in self.documents for editor in doc.editors):
-            for doc in self.documents:
-                for editor in doc.editors:
-                    editor.coverage_lines = {}
-                doc.paint_diagnostics()
-        else:
-            rows = [{'path': path,
-                     'executed': [line for line,
-                                  value in lines.items() if value],
-                     'missing': [line for line,
-                                 value in lines.items() if not value]} for path,
-                    lines in self.coverage_data.items()]
-            self.apply_coverage(rows)

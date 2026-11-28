@@ -1,9 +1,11 @@
 """One JSON request/result per process, without Qt or a UI event loop."""
+from bisect import bisect_right
 import ast
 import base64
 import difflib
 import io
 import json
+import subprocess
 import sys
 import tokenize
 from pathlib import Path
@@ -18,18 +20,24 @@ def search(job):
             'whole', False), job.get(
                 'case', False))
     found = []
-    for path in files(job['root']):
-        if not allowed_file(path, job.get('globs', '')):
+    root = Path(job['root'])
+    for path in files(root):
+        if not allowed_file(path, job.get('globs', ''), root):
             continue
         try:
-            source = read_source(path)
+            source = read_source(path).replace('\r\n', '\n').replace('\r', '\n')
         except (OSError, UnicodeError, SyntaxError):
             continue
-        for line, text in enumerate(source.splitlines()):
-            for match in matcher.finditer(text):
-                found.append((str(path), line, match.start(), text[:300]))
-                if len(found) >= 5000:
-                    return found
+        lines = source.split('\n')
+        starts = [0]
+        for text in lines[:-1]:
+            starts.append(starts[-1] + len(text) + 1)
+        for match in matcher.finditer(source):
+            line = bisect_right(starts, match.start()) - 1
+            column = match.start() - starts[line]
+            found.append((str(path), line, column, lines[line][:300]))
+            if len(found) >= 5000:
+                return found
     return found
 
 
@@ -40,14 +48,18 @@ def replace(job):
             'whole', False), job.get(
                 'case', False))
     prepared, size = [], 0
-    for path in files(job['root']):
-        if not allowed_file(path, job.get('globs', '')):
+    root = Path(job['root'])
+    for path in files(root):
+        if not allowed_file(path, job.get('globs', ''), root):
             continue
         try:
             raw = path.read_bytes()
-            encoding = tokenize.detect_encoding(
-                io.BytesIO(raw).readline)[0] if path.suffix.lower() in (
-                '.py', '.pyw') else 'utf-8'
+            if path.suffix.lower() in ('.py', '.pyw', '.pyi'):
+                header = raw.splitlines(keepends=True)[:2]
+                header = [line.replace(b'\r\n', b'\n').replace(b'\r', b'\n') for line in header]
+                encoding = tokenize.detect_encoding(io.BytesIO(b''.join(header)).readline)[0]
+            else:
+                encoding = 'utf-8-sig' if raw.startswith(b'\xef\xbb\xbf') else 'utf-8'
             text = raw.decode(encoding).replace('\r\n', '\n').replace('\r', '\n')
             updated, count = matcher.subn(job['replacement'] if job.get(
                 'regex') else lambda _: job['replacement'], text)
@@ -97,28 +109,49 @@ def symbols(job):
 
 
 def save(job):
+    from atelier.runtime.paths import find_tool_binary
     source, options = job['source'], job['options']
     if options.get('format_web_on_save'):
         from atelier.languages.formatting import format_web
         source = format_web(source, job['language'])
     if job['python']:
+        ruff = find_tool_binary('ruff')
         if options.get('save_imports'):
-            from rope.base.libutils import get_string_module
-            from rope.refactor.importutils import ImportTools
-            from atelier.languages.rope_project import DirectoryProject
-            root, path = Path(job['root']), Path(job['path'])
-            if root not in path.parents:
-                root = path.parent
-            project = DirectoryProject(str(root), ropefolder=None)
-            try:
-                resource = project.get_file(path.relative_to(root).as_posix())
-                module = get_string_module(project, source, resource)
-                source = ImportTools(project).organize_imports(module, unused=False, selfs=False)
-            finally:
-                project.close()
+            if ruff:
+                proc = subprocess.run(
+                    [ruff, 'check', '--select', 'I', '--fix', '--stdin-filename', job['path'], '-'],
+                    input=source, text=True, encoding='utf-8', capture_output=True, timeout=10,
+                )
+                if proc.returncode in (0, 1) and proc.stdout:
+                    source = proc.stdout
+            else:
+                from rope.base.libutils import get_string_module
+                from rope.refactor.importutils import ImportTools
+                from atelier.languages.rope_project import DirectoryProject
+                root, path = Path(job['root']), Path(job['path'])
+                if root not in path.parents:
+                    root = path.parent
+                project = DirectoryProject(str(root), ropefolder=None)
+                try:
+                    resource = project.get_file(path.relative_to(root).as_posix())
+                    module = get_string_module(project, source, resource)
+                    source = ImportTools(project).organize_imports(module, unused=False, selfs=False)
+                finally:
+                    project.close()
         if options.get('format_on_save'):
-            import autopep8
-            source = autopep8.fix_code(source, options={'max_line_length': 100})
+            if ruff:
+                proc = subprocess.run(
+                    [ruff, 'format', '--stdin-filename', job['path'], '-'],
+                    input=source, text=True, encoding='utf-8', capture_output=True, timeout=10,
+                )
+                if proc.returncode == 0 and proc.stdout:
+                    source = proc.stdout
+            else:
+                try:
+                    import autopep8
+                except ModuleNotFoundError as error:
+                    raise ValueError('Python biçimlendirme için Ruff kurun: pip install ruff') from error
+                source = autopep8.fix_code(source, options={'max_line_length': 100})
     if options.get('save_trim'):
         protected = set()
         if job['python']:
@@ -160,11 +193,9 @@ def validate_document(job):
 
 
 def main():
-    from atelier.projects.notes import project_notes
-
     try:
         job = json.load(sys.stdin)
-        result = {'search': search, 'replace': replace, 'symbols': symbols, 'notes': project_notes,
+        result = {'search': search, 'replace': replace, 'symbols': symbols,
                   'save': save, 'validate': validate_document}[job['operation']](job)
         print(json.dumps(dict(result=result), ensure_ascii=True))
     except Exception as error:

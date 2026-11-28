@@ -29,56 +29,54 @@ class BreakpointPanel(QDialog):
         self.timer.start()
 
     def refresh(self):
-        snapshot = [(str(doc.path) if doc.path else doc, line, doc.breakpoint_conditions.get(line, ''))
+        snapshot = [(str(doc.path) if doc.path else doc.uri, doc.path is not None, line,
+                     doc.breakpoint_conditions.get(line, ''))
                     for doc in self.window.documents for line in sorted(doc.breakpoints)]
-        snapshot.extend((path, line, condition) for path, points in sorted(self.window.closed_breakpoints.items())
+        snapshot.extend((path, True, line, condition) for path, points in sorted(self.window.closed_breakpoints.items())
                         for line, condition in sorted(points.items()))
         if snapshot == self.snapshot:
             return
         selected = {item.data(0, Qt.ItemDataRole.UserRole) for item in self.tree.selectedItems()}
         self.snapshot = snapshot
         self.tree.clear()
-        for target, line, condition in snapshot:
-            name = target if isinstance(target, str) else 'Adsız.py'
+        for target, is_path, line, condition in snapshot:
+            name = target if is_path else 'Adsız.py'
             item = QTreeWidgetItem(self.tree, [name, str(line), condition or 'Koşulsuz'])
-            item.setData(0, Qt.ItemDataRole.UserRole, (target, line))
-            if (target, line) in selected:
+            item.setData(0, Qt.ItemDataRole.UserRole, (target, is_path, line))
+            if (target, is_path, line) in selected:
                 item.setSelected(True)
                 self.tree.setCurrentItem(item, 0, QItemSelectionModel.SelectionFlag.NoUpdate)
 
-    def open_target(self, target):
-        if isinstance(target, str):
+    def open_target(self, target, is_path=True):
+        if is_path:
             doc = self.window.open_path(target)
             if doc is None:
                 self.window.message('Kesme noktasının dosyası açılamadı.')
             return doc
-        return target if target in self.window.documents else None
+        return next((doc for doc in self.window.documents if doc.uri == target), None)
 
     def navigate(self, *_):
         if item := self.tree.currentItem():
-            target, line = item.data(0, Qt.ItemDataRole.UserRole)
-            if doc := self.open_target(target):
+            target, is_path, line = item.data(0, Qt.ItemDataRole.UserRole)
+            if doc := self.open_target(target, is_path):
                 self.window.goto(doc, dict(line=line - 1, character=0))
 
     def condition(self):
         if item := self.tree.currentItem():
-            target, line = item.data(0, Qt.ItemDataRole.UserRole)
-            if (doc := self.open_target(target)) and 1 <= line <= doc.editor.blockCount():
+            target, is_path, line = item.data(0, Qt.ItemDataRole.UserRole)
+            if (doc := self.open_target(target, is_path)) and 1 <= line <= doc.editor.blockCount():
                 self.window.edit_breakpoint_condition(doc, line)
                 self.refresh()
 
     def remove(self):
         for item in self.tree.selectedItems():
-            target, line = item.data(0, Qt.ItemDataRole.UserRole)
-            if isinstance(target, str) and target in self.window.closed_breakpoints:
+            target, is_path, line = item.data(0, Qt.ItemDataRole.UserRole)
+            if is_path and target in self.window.closed_breakpoints:
                 self.window.remove_closed_breakpoint(target, line)
                 continue
             doc = next(
-                (doc for doc in self.window.documents if str(
-                    doc.path) == target),
-                None) if isinstance(
-                target,
-                str) else target
+                (doc for doc in self.window.documents if (str(doc.path) == target if is_path else doc.uri == target)),
+                None)
             if doc in self.window.documents and line in doc.breakpoints:
                 self.window.toggle_breakpoint(doc, line)
         self.refresh()

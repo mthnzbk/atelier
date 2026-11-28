@@ -18,11 +18,14 @@ def main():
         handle.argtypes = [wintypes.DWORD]
         handle.restype = wintypes.HANDLE
         for name, number, mode, flags in (
-            ('stdin', -10, 'r', os.O_RDONLY), ('stdout', -11, 'w', os.O_WRONLY)
+            ('stdin', -10, 'r', os.O_RDONLY), ('stdout', -11, 'w', os.O_WRONLY),
+            ('stderr', -12, 'w', os.O_WRONLY)
         ):
             if getattr(sys, name) is None:
-                fd = msvcrt.open_osfhandle(handle(number), flags | os.O_BINARY)
-                setattr(sys, name, os.fdopen(fd, mode, encoding='utf-8'))
+                std_handle = handle(number)
+                if std_handle and std_handle != wintypes.HANDLE(-1).value:
+                    fd = msvcrt.open_osfhandle(std_handle, flags | os.O_BINARY)
+                    setattr(sys, name, os.fdopen(fd, mode, encoding='utf-8'))
     if kind == 'task':
         from atelier.workers.tasks import main as run
     else:

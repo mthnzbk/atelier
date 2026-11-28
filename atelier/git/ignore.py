@@ -1,6 +1,5 @@
 """Seed Python ignore rules while preserving the user's existing rules."""
-import os
-import tempfile
+from atelier.storage.atomic import atomic_write_bytes
 
 
 PYTHON_IGNORES = (
@@ -37,15 +36,9 @@ def seed_python_gitignore(path):
         with path.open('xb') as handle:
             handle.write(updated)
         return updated
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
-            temporary = handle.name
-            handle.write(updated)
+    def verify():
         if path.is_symlink() or path.read_bytes() != original:
             raise OSError('.gitignore işlem sırasında değişti.')
-        os.replace(temporary, path)
-    finally:
-        if temporary and os.path.exists(temporary):
-            os.unlink(temporary)
+
+    atomic_write_bytes(path, updated, verify_unchanged=verify)
     return updated

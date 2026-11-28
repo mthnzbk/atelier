@@ -1,6 +1,6 @@
 """Main-window navigation actions."""
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QListWidgetItem
+from PySide6.QtWidgets import QInputDialog, QListWidgetItem
 from atelier.ui.icons import icon
 from atelier.languages.locations import uri_path
 
@@ -61,6 +61,25 @@ class NavigationFeatures:
                 editor.minimap.setVisible(editor.minimap_enabled)
                 editor.update_gutter_margin()
 
+    def goto_line(self):
+        doc = self.current
+        if not doc:
+            return
+        total = doc.editor.blockCount()
+        current_line = doc.editor.textCursor().blockNumber() + 1
+        text, ok = QInputDialog.getText(
+            self, 'Satıra git', f'Satır veya satır:sütun (1–{total}):', text=str(current_line))
+        if not ok or not text.strip():
+            return
+        parts = text.strip().split(':', 1)
+        try:
+            line = max(1, min(total, int(parts[0].strip())))
+            column = max(1, int(parts[1].strip())) if len(parts) > 1 and parts[1].strip() else 1
+        except ValueError:
+            self.statusBar().showMessage('Geçerli bir satır numarası girin (ör. 42 veya 42:10).', 4000)
+            return
+        self.goto(doc, {'line': line - 1, 'character': column - 1})
+
     def quick_open(self):
         from atelier.ui.quick_open import QuickOpen
         QuickOpen(self).exec()
@@ -118,7 +137,7 @@ class NavigationFeatures:
 
     def references(self):
         doc = self.current
-        if not doc or not self.lsp.initialized or doc.language != 'python':
+        if not doc or doc.large_file or not self.lsp.initialized or doc.language != 'python':
             return
         self.sync_document(doc)
         cursor = doc.editor.textCursor()

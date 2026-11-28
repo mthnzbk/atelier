@@ -88,13 +88,14 @@ class ProjectTasksDialog(QDialog):
             self.edit_task(self.current_key())
 
     def edit_task(self, key=None):
-        task = self.tasks[key] if key is not None else {'label': '', 'args': [], 'cwd': '.'}
+        task = self.tasks[key] if key is not None else {'label': '', 'args': [], 'cwd': '.', 'env': {}}
         form = QDialog(self)
         form.setWindowTitle('Proje komutunu düzenle' if key is not None else 'Yeni proje komutu')
-        form.resize(610, 280)
+        form.resize(620, 380)
         layout = QFormLayout(form)
         label = QLineEdit(task['label'])
         args = QPlainTextEdit(shlex.join(task['args']))
+        args.setMaximumHeight(80)
         args.setPlaceholderText('-m pytest tests -x -q')
         args.setToolTip('Boşluk içeren argümanları tırnak içine alın.')
         cwd = QLineEdit(task['cwd'])
@@ -111,9 +112,13 @@ class ProjectTasksDialog(QDialog):
                     QMessageBox.warning(form, 'Proje komutu', 'Proje içinde bir klasör seçin.')
 
         self.button(folder, 'Gözat…', choose_folder)
+        env_edit = QPlainTextEdit('\n'.join(f'{k}={v}' for k, v in task.get('env', {}).items()))
+        env_edit.setMaximumHeight(90)
+        env_edit.setPlaceholderText('KEY=value\nHer satıra bir ortam değişkeni (isteğe bağlı)')
         layout.addRow('Ad', label)
         layout.addRow('Python argümanları', args)
         layout.addRow('Çalışma klasörü', folder)
+        layout.addRow('Ortam değişkenleri', env_edit)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save |
                                    QDialogButtonBox.StandardButton.Cancel)
         layout.addRow(buttons)
@@ -123,11 +128,20 @@ class ProjectTasksDialog(QDialog):
                 title = label.text().strip()
                 if not title:
                     raise ValueError('Komuta bir ad verin.')
+                env = {}
+                for raw in env_edit.toPlainText().splitlines():
+                    if not raw.strip():
+                        continue
+                    k, sep, v = raw.partition('=')
+                    if not sep or not k.strip() or '\x00' in raw:
+                        raise ValueError('Ortam değişkenlerini KEY=value biçiminde yazın.')
+                    env[k.strip()] = v
                 values = dict(
                     label=title,
                     args=shlex.split(
                         args.toPlainText()),
-                    cwd=cwd.text().strip() or '.')
+                    cwd=cwd.text().strip() or '.',
+                    env=env)
                 task_key = key if key is not None else self.new_key(title)
                 self.save_change(task_key, values)
             except (OSError, ValueError) as error:
@@ -196,6 +210,10 @@ class ProjectTasksDialog(QDialog):
             for name in ('label', 'args', 'cwd'):
                 if entry.get(name) != settings[name]:
                     entry[name] = settings[name]
+            if settings['env']:
+                entry['env'] = settings['env']
+            elif 'env' in entry:
+                del entry['env']
         updated = tomlkit.dumps(config).encode('utf-8')
         parsed = self.parse_tasks(updated)
         writer = QSaveFile(str(self.path))

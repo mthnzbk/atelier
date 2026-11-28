@@ -1,55 +1,11 @@
 """Main-window session actions."""
-import os
-import uuid
 import base64
-from atelier.runtime.paths import application_root
 from pathlib import Path
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFileDialog, QMessageBox
-from atelier.version import APP_VERSION
 from atelier.editor.document import Document
 
 
 class SessionFeatures:
-    def install_update(self):
-        source = application_root()
-        installation = source.parent
-        if os.name != 'nt' or not (
-                installation / 'runtime/python.exe').exists() or source.name != 'app':
-            self.message(
-                'Otomatik paket güncellemesi Python dahil Windows kurulumunda kullanılabilir. Kaynak sürümü yeni kaynak ZIP dosyasıyla güncelleyin.')
-            return
-        if self.update_worker and self.update_worker.isRunning():
-            self.message('Bir güncelleme paketi zaten hazırlanıyor.')
-            return
-        archive, _ = QFileDialog.getOpenFileName(
-            self, 'Atelier Windows güncelleme paketi', '', 'ZIP (*.zip)')
-        if not archive:
-            return
-        from atelier.runtime.updates import UpdateWorker
-        stage = self.session_store.path.parent / 'updates' / uuid.uuid4().hex
-        worker = UpdateWorker(archive, stage, self)
-        self.update_worker = worker
-        worker.progress.connect(
-            lambda value: self.statusBar().showMessage(
-                f'Güncelleme paketi doğrulanıyor · %{value}'))
-        worker.failed.connect(self.message)
-
-        def ready(manifest, payload):
-            answer = QMessageBox.question(self, 'Güncelleme hazır',
-                                          f"Mevcut sürüm: {APP_VERSION}\nPaket sürümü: {
-                                              manifest.get(
-                                                  'version',
-                                                  '?')}\n\n"
-                                          'Paket dosyaları doğrulandı. Editör kapatılıp güncellensin mi? Ayarlar ve kurtarma kayıtları korunur; eski uygulama klasörü yedeklenir.',
-                                          QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Cancel)
-            if answer == QMessageBox.StandardButton.Yes:
-                self.pending_update = (payload, installation)
-                if not self.close():
-                    self.pending_update = None
-        worker.ready.connect(ready)
-        worker.start()
-
     def save_layout(self):
         self.settings.setValue('window/geometry', self.saveGeometry())
         self.settings.setValue('window/state', self.saveState())
@@ -111,11 +67,16 @@ class SessionFeatures:
                 if tracked and tracked[1] and not doc.external_pending:
                     record['disk_digest'] = tracked[1].hex()
             records.append(record)
+        payload = {'root': str(self.root), 'documents': records,
+                   'current': self.tabs.currentIndex(), 'watches': self.watch_expressions, 'clean': clean,
+                   'closed_breakpoints': self.closed_breakpoints}
+        if not clean and not force and getattr(self, '_last_checkpoint', None) == payload:
+            return True
         try:
-            self.session_store.save({'root': str(self.root), 'documents': records,
-                                     'current': self.tabs.currentIndex(), 'watches': self.watch_expressions, 'clean': clean,
-                                     'closed_breakpoints': self.closed_breakpoints})
-            self.save_layout()
+            self.session_store.save(payload)
+            self._last_checkpoint = payload
+            if clean or force:
+                self.save_layout()
             return True
         except OSError as error:
             self.statusBar().showMessage('Kurtarma kaydı yazılamadı: ' + str(error), 5000)

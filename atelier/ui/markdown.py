@@ -31,14 +31,15 @@ class MarkdownPreview(QWidget):
     def render(self, text, directory, theme='Gece'):
         body = markdown.markdown(text, extensions=['fenced_code', 'tables', 'sane_lists', 'toc'])
         dark = theme == 'Gece'
-        fg, bg, code = (
-            '#dce5f5', '#111722', '#202c40') if dark else (
-            '#243047', '#ffffff', '#eef2f8')
+        fg, bg, code, border, accent = (
+            '#e6edf6', '#0f141b', '#1c2432', '#263040', '#6ea8fe') if dark else (
+            '#182230', '#ffffff', '#edf1f7', '#d8e0ec', '#3558d6')
         self.rendered_html = f'''<!doctype html><html><head><meta charset="utf-8">
-<style>body {{color:{fg}; background:{bg}; font-family:'Segoe UI',sans-serif; padding:20px; line-height:1.6;}}
-pre,code {{background:{code}; font-family:Consolas,monospace;}} pre {{padding:12px;}}
-a {{color:#7c9cff;}} th,td {{padding:7px; border:1px solid #64748b;}}
-blockquote {{border-left:3px solid #7c9cff; margin-left:0; padding-left:12px;}}</style></head><body>{body}</body></html>'''
+<style>body {{color:{fg}; background:{bg}; font-family:'Segoe UI',sans-serif; padding:22px; line-height:1.65;}}
+pre,code {{background:{code}; font-family:Consolas,monospace; border-radius:4px;}} code {{padding:2px 5px;}}
+pre {{padding:12px 14px; border:1px solid {border};}}
+a {{color:{accent};}} table {{border-collapse:collapse;}} th,td {{padding:7px 10px; border:1px solid {border};}}
+blockquote {{border-left:3px solid {accent}; margin-left:0; padding-left:14px; color:{fg};}}</style></head><body>{body}</body></html>'''
         scrollbar = self.browser.verticalScrollBar().value()
         self.browser.document().setBaseUrl(QUrl.fromLocalFile(str(Path(directory).resolve()) + '/'))
         self.browser.setHtml(self.rendered_html)

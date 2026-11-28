@@ -44,13 +44,14 @@ def main():
             # isalive() can briefly be false while ConPTY is starting.
             while True:
                 text = process.read(8192)
-                if text:
-                    previous = len(tail)
-                    tail += text
-                    send(data=text)
-                    if os.name == 'nt' and any(match.end() > previous for match in prompt.finditer(tail)):
-                        send(prompt=input_id)
-                    tail = tail[-1024:]
+                if not text:
+                    break
+                previous = len(tail)
+                tail += text
+                send(data=text)
+                if os.name == 'nt' and any(match.end() > previous for match in prompt.finditer(tail)):
+                    send(prompt=input_id)
+                tail = tail[-1024:]
         except (EOFError, OSError):
             pass
         finally:

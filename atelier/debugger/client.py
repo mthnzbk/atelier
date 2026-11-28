@@ -1,5 +1,6 @@
 """Asynchronous Debug Adapter Protocol client for debugpy (stdio)."""
 import json
+import re
 from atelier.runtime.paths import python_tool_command
 from PySide6.QtCore import QObject, QProcess, QTimer, Signal
 
@@ -29,6 +30,9 @@ class Debugger(QObject):
         self.frame_id = None
         self.frame_generation = 0
         self.scope_reference = None
+        self.just_my_code = True
+        self.exception_filters = ['uncaught']
+        self._stopping = False
         self.process.started.connect(self.initialize)
 
     def send(self, command, arguments=None, callback=None, quiet=False):
@@ -42,13 +46,17 @@ class Debugger(QObject):
                            'arguments': arguments or {}}).encode('utf-8')
         self.process.write(f'Content-Length: {len(data)}\r\n\r\n'.encode() + data)
 
-    def start(self, path, interpreter, root, breakpoints, args=None, environment=None):
+    def start(self, path, interpreter, root, breakpoints, args=None, environment=None,
+              *, just_my_code=True, exception_filters=None):
         if self.active:
             return
         self.path, self.interpreter, self.root = str(path), interpreter, str(root)
         self.args = args or []
         self.environment = environment or {}
         self.breakpoints = breakpoints
+        self.just_my_code = just_my_code
+        self.exception_filters = list(exception_filters) if exception_filters else ['uncaught']
+        self._stopping = False
         self.buffer.clear()
         self.pending.clear()
         self.quiet.clear()
@@ -71,7 +79,7 @@ class Debugger(QObject):
     def launch(self, _):
         self.send('launch', {'name': 'Python', 'type': 'python', 'request': 'launch',
                              'program': self.path, 'python': [self.interpreter], 'cwd': self.root,
-                             'args': self.args, 'console': 'internalConsole', 'justMyCode': True,
+                             'args': self.args, 'console': 'internalConsole', 'justMyCode': self.just_my_code,
                              'stopOnEntry': False, 'redirectOutput': True, 'env': self.environment})
 
     def set_breakpoints(self, path, lines, callback=None):
@@ -88,11 +96,18 @@ class Debugger(QObject):
         self.buffer.extend(bytes(self.process.readAllStandardOutput()))
         while b'\r\n\r\n' in self.buffer:
             header, body = bytes(self.buffer).split(b'\r\n\r\n', 1)
-            length = int(header.split(b'Content-Length:')[1].split(b'\r\n')[0])
+            match = re.search(rb'Content-Length:\s*(\d+)', header, re.I)
+            if not match:
+                self.buffer.clear()
+                return
+            length = int(match[1])
             if len(body) < length:
                 return
             del self.buffer[:len(header) + 4 + length]
-            message = json.loads(body[:length])
+            try:
+                message = json.loads(body[:length])
+            except (ValueError, UnicodeError):
+                continue
             self.trace.emit('← ' + json.dumps(message))
             if message['type'] == 'response':
                 callback = self.pending.pop(message['request_seq'], None)
@@ -108,6 +123,8 @@ class Debugger(QObject):
                             '\n')
                     if message.get('command') == 'launch':
                         self.stop()
+                    elif callback and message.get('command') in ('setBreakpoints', 'setExceptionBreakpoints'):
+                        callback({})
                 elif callback:
                     callback(message.get('body', {}))
             elif message['type'] == 'event':
@@ -119,7 +136,7 @@ class Debugger(QObject):
 
             def configure(index=0):
                 if index == len(entries):
-                    self.send('setExceptionBreakpoints', {'filters': ['uncaught']},
+                    self.send('setExceptionBreakpoints', {'filters': self.exception_filters},
                               lambda _: self.send('configurationDone'))
                     self.state.emit('Çalışıyor')
                 else:
@@ -140,6 +157,7 @@ class Debugger(QObject):
             self.clear_frame()
             self.state.emit('Çalışıyor')
         elif event == 'terminated':
+            self._stopping = True
             self.thread = None
             self.clear_frame()
             self.state.emit('Bitti')
@@ -175,8 +193,14 @@ class Debugger(QObject):
         scopes = body.get('scopes', [])
         if scopes:
             self.scope_reference = scopes[0]['variablesReference']
+            extra = [
+                {'name': scope.get('name', 'Kapsam'), 'value': '', 'type': 'scope',
+                 'variablesReference': scope.get('variablesReference', 0)}
+                for scope in scopes[1:] if scope.get('variablesReference')
+            ]
             self.send('variables', {'variablesReference': scopes[0]['variablesReference']},
-                      lambda result: self.variables.emit(result.get('variables', [])) if generation == self.frame_generation else None)
+                      lambda result: self.variables.emit([*result.get('variables', []), *extra])
+                      if generation == self.frame_generation else None)
 
     def evaluate(self, expression, callback, context='watch'):
         if self.thread is not None and self.frame_id is not None:
@@ -200,10 +224,16 @@ class Debugger(QObject):
 
     def stop(self):
         if self.process.state() != QProcess.ProcessState.NotRunning:
+            self._stopping = True
             self.send('disconnect', {'terminateDebuggee': True})
+            pid = self.process.processId()
+            QTimer.singleShot(1500, self, lambda: self.process.kill()
+                              if self.process.state() != QProcess.ProcessState.NotRunning
+                              and self.process.processId() == pid else None)
 
     def finished(self, *_):
         self.active = False
+        self._stopping = False
         self.thread = None
         self.clear_frame()
         self.pending.clear()
@@ -211,6 +241,8 @@ class Debugger(QObject):
         self.state.emit('Bitti')
 
     def process_error(self, error):
+        if self._stopping and error == QProcess.ProcessError.Crashed:
+            return
         self.output.emit(self.process.errorString())
         if error == QProcess.ProcessError.FailedToStart:
             self.finished()
@@ -218,5 +250,5 @@ class Debugger(QObject):
     def shutdown(self):
         self.stop()
         if not self.process.waitForFinished(1500):
-            self.process.kill()
-            self.process.waitForFinished(1000)
+            from atelier.runtime.process_tree import kill_qprocess
+            kill_qprocess(self.process, 1000)

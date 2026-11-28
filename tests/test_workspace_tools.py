@@ -1,10 +1,7 @@
 import os
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-import shutil
-import subprocess
 import time
 import unittest
-import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -22,9 +19,9 @@ class V5Integration(unittest.TestCase):
 
     def test_incremental_highlighting_minimap_and_monitor(self):
         from atelier.editor.widget import Editor
-        from atelier.ui.icons import NAMES, qta
-        for name in NAMES.values():
-            self.assertFalse(qta.icon('mdi6.' + name).isNull(), name)
+        from atelier.ui.icons import NAMES, icon
+        for key in NAMES:
+            self.assertFalse(icon(key).isNull(), key)
         editor = Editor()
         editor.resize(900, 600)
         editor.show()
@@ -117,94 +114,6 @@ class V5Integration(unittest.TestCase):
         self.assertFalse(renamed.exists())
         with self.assertRaises(ValueError):
             w.checked_tree_path(self.root.parent / 'outside.py')
-
-    @unittest.skipUnless(shutil.which('git'), 'Git not installed')
-    def test_partial_git_preserves_unselected_lines(self):
-        w = self.window
-        def git(*args):
-            return subprocess.run(['git', '-C', str(self.root), *args], capture_output=True, check=True)
-        git('init')
-        git('config', 'user.name', 'Test')
-        git('config', 'user.email', 'test@example.invalid')
-        doc = self.file('partial file.py', 'a = 1\nb = 2\nc = 3\nd = 4\n')
-        git('add', 'partial file.py')
-        git('commit', '-m', 'base')
-        changed = 'a = 10\nb = 2\nc = 3\nd = 40\n'
-        doc.editor.setPlainText(changed)
-        w.save(doc=doc, allow_format=False)
-        applied = []
-        w.prepare_partial_stage(doc.path, 0, 0, review=False, after=lambda: applied.append(True))
-        self.wait(lambda: bool(applied))
-        staged = git('show', ':partial file.py').stdout.decode()
-        self.assertIn('a = 10', staged)
-        self.assertIn('d = 4\n', staged)
-        self.assertNotIn('d = 40', staged)
-        self.assertEqual(changed, doc.path.read_text())
-        applied.clear()
-        w.prepare_partial_stage(doc.path, 3, 3, review=False, after=lambda: applied.append(True))
-        self.wait(lambda: bool(applied))
-        self.assertIn(b'd = 40', git('show', ':partial file.py').stdout)
-
-    def test_update_package_validation_and_corruption(self):
-        from atelier.runtime.updates import create_manifest, stage_package
-        payload = self.root / 'payload'
-        (payload / 'app').mkdir(parents=True)
-        (payload / 'runtime').mkdir()
-        (payload / 'app/main.py').write_text('print("new")\n')
-        (payload / 'runtime/python.exe').write_bytes(b'python')
-        (payload / 'runtime/pythonw.exe').write_bytes(b'pythonw')
-        create_manifest(payload, '5.0.0')
-        archive = self.root / 'valid.zip'
-        with zipfile.ZipFile(archive, 'w') as zipped:
-            for path in payload.rglob('*'):
-                if path.is_file():
-                    zipped.write(path, path.relative_to(payload).as_posix())
-        manifest = stage_package(archive, self.root / 'staged')
-        self.assertEqual('5.0.0', manifest['version'])
-        bad = self.root / 'bad.zip'
-        with zipfile.ZipFile(archive) as original, zipfile.ZipFile(bad, 'w') as zipped:
-            for name in original.namelist():
-                zipped.writestr(name, b'corrupt' if name == 'app/main.py' else original.read(name))
-        with self.assertRaises(ValueError):
-            stage_package(bad, self.root / 'bad-stage')
-        malicious = self.root / 'unsafe.zip'
-        with zipfile.ZipFile(malicious, 'w') as zipped:
-            zipped.writestr('../escape.txt', 'bad')
-        with self.assertRaises(ValueError):
-            stage_package(malicious, self.root / 'unsafe-stage')
-        self.assertFalse((self.root / 'escape.txt').exists())
-
-    @unittest.skipUnless(os.name == 'nt', 'Windows update helper')
-    def test_update_apply_backup_and_rollback(self):
-        script = Path(__file__).resolve().parents[1] / 'tools' / 'windows' / 'apply_update.ps1'
-        def skeleton(root, value):
-            (root / 'app').mkdir(parents=True)
-            (root / 'runtime').mkdir()
-            (root / 'app/main.py').write_text(value)
-            (root / 'runtime/python.exe').write_text(value)
-            (root / 'manifest.json').write_text('{}')
-        installed, payload = self.root / 'installed', self.root / 'update'
-        skeleton(installed, 'old')
-        skeleton(payload, 'new')
-        settings = self.root / 'user-settings.ini'
-        settings.write_text('preserved')
-        def apply(target, staged):
-            subprocess.run(['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(script),
-                '-ParentProcessId', '2147483647', '-InstallRoot', str(target), '-Payload', str(staged), '-NoLaunch'],
-                capture_output=True, check=True)
-        apply(installed, payload)
-        self.assertEqual('new', (installed / 'app/main.py').read_text())
-        backup = next(installed.glob('.atelier-backup-*'))
-        self.assertEqual('old', (backup / 'app/main.py').read_text())
-        self.assertEqual('preserved', settings.read_text())
-        failing, broken = self.root / 'rollback', self.root / 'broken'
-        skeleton(failing, 'original')
-        (broken / 'app').mkdir(parents=True)
-        (broken / 'app/main.py').write_text('partial')
-        (broken / 'manifest.json').write_text('{}')
-        apply(failing, broken)
-        self.assertEqual('original', (failing / 'app/main.py').read_text())
-        self.assertEqual('original', (failing / 'runtime/python.exe').read_text())
 
 
 if __name__ == '__main__':

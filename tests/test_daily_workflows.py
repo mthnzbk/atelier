@@ -1,8 +1,6 @@
 """New daily workflows and regression scenarios, exercised from source."""
 import os
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-import shutil
-import subprocess
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -13,7 +11,6 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QMessageBox, QInputDialog, QToolTip
 
 import tests.test_application as base
-from atelier.git.merge import MergeDialog, parse_conflicts
 from atelier.ui.symbol_search import SymbolSearch
 
 
@@ -23,46 +20,6 @@ class V9Integration(unittest.TestCase):
     tearDown = base.StudioIntegration.tearDown
     wait = base.StudioIntegration.wait
     file = base.StudioIntegration.file
-
-    @unittest.skipUnless(shutil.which('git'), 'Git not installed')
-    def test_real_git_merge_conflicts_and_stage(self):
-        w = self.window
-        def git(*args, check=True):
-            return subprocess.run(['git', *args], cwd=self.root, check=check, capture_output=True, text=True, encoding='utf-8')
-        git('init', '-b', 'main'); git('config', 'user.email', 'test@example.invalid'); git('config', 'user.name', 'Test')
-        git('config', 'merge.conflictStyle', 'diff3')
-        path = self.root / 'çakışma dosyası.txt'
-        common = ''.join(f'line {i}\n' for i in range(12))
-        path.write_text('start\nbase 1\n' + common + 'base 2\nend\n', encoding='utf-8')
-        git('add', '--', path.name); git('commit', '-m', 'base'); git('switch', '-c', 'incoming')
-        path.write_text('start\ntheirs 1\n' + common + 'theirs 2\nend\n', encoding='utf-8')
-        git('commit', '-am', 'incoming'); git('switch', 'main')
-        path.write_text('start\nours 1\n' + common + 'ours 2\nend\n', encoding='utf-8')
-        git('commit', '-am', 'local'); self.assertNotEqual(0, git('merge', 'incoming', check=False).returncode)
-        original = path.read_text(encoding='utf-8')
-        self.assertEqual(2, len([part for part in parse_conflicts(original) if isinstance(part, dict)]))
-        with self.assertRaises(ValueError):
-            parse_conflicts('<<<<<<< HEAD\nmissing end\n')
-        inspected = []
-        expected = 'start\nours 1\n' + common + 'ours 2\ntheirs 2\nend\n'
-        def resolve(dialog):
-            dialog.apply(stage=True)  # unresolved result must not be written/staged
-            inspected.append(path.read_text(encoding='utf-8') == original)
-            dialog.choose('ours'); dialog.choose('both')
-            inspected.append(dialog.result.toPlainText() == expected)
-            with patch.object(w, 'save', return_value=False):
-                dialog.apply(stage=True)
-            inspected.append(dialog.doc.editor.toPlainText() == original)
-            dialog.apply(stage=True)
-            return 1
-        with patch.object(MergeDialog, 'exec', resolve):
-            w.resolve_conflicts(path)
-            self.wait(lambda: len(inspected) == 3)
-        self.assertEqual([True, True, True], inspected)
-        self.wait(lambda: not w.processes)
-        self.assertEqual(expected, path.read_text(encoding='utf-8'))
-        self.assertEqual('', git('ls-files', '-u').stdout)
-        self.assertEqual(expected, git('show', ':' + path.name).stdout)
 
     def test_project_save_actions_and_stale_edits(self):
         w = self.window

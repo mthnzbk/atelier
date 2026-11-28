@@ -1,6 +1,6 @@
 """Project-wide Python symbols, including unsaved open documents."""
 from pathlib import Path
-from PySide6.QtCore import QTimer, Qt
+from PySide6.QtCore import QEvent, QTimer, Qt
 from PySide6.QtWidgets import QDialog, QVBoxLayout, QLineEdit, QListWidget, QListWidgetItem, QLabel, QPushButton
 from atelier.runtime.tasks import TaskWorker
 from atelier.search.patterns import fuzzy_score
@@ -24,6 +24,7 @@ class SymbolSearch(QDialog):
         self.query.textChanged.connect(lambda _: self.timer.start())
         self.timer.timeout.connect(self.filter)
         self.query.returnPressed.connect(self.open_selected)
+        self.query.installEventFilter(self)
         self.listing.itemActivated.connect(self.open_selected)
         overlays = {str(doc.path): doc.editor.toPlainText() for doc in window.documents
                     if doc.path and not doc.large_file and doc.language == 'python' and self.root in doc.path.parents}
@@ -74,6 +75,15 @@ class SymbolSearch(QDialog):
             if doc:
                 self.window.goto(doc, dict(line=row['line'], character=row['character']))
                 self.accept()
+
+    def eventFilter(self, watched, event):
+        if watched is self.query and event.type() == QEvent.Type.KeyPress and event.key() in (
+                Qt.Key.Key_Down, Qt.Key.Key_Up):
+            if self.listing.count():
+                delta = 1 if event.key() == Qt.Key.Key_Down else -1
+                self.listing.setCurrentRow((self.listing.currentRow() + delta) % self.listing.count())
+            return True
+        return super().eventFilter(watched, event)
 
     def done(self, result):
         self.timer.stop()

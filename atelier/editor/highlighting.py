@@ -3,14 +3,14 @@ import re
 from bisect import bisect_right
 from pygments import lex
 from pygments.lexers import PythonLexer, MarkdownLexer, get_lexer_by_name
-from pygments.styles import get_style_by_name
 from pygments.token import String
 from PySide6.QtGui import QSyntaxHighlighter, QTextCharFormat, QColor, QFont
 from PySide6.QtCore import QTimer
+from atelier.ui.theme import AtelierDarkStyle
 
 
 FILE_LANGUAGES = {
-    '.py': 'python', '.pyw': 'python', '.md': 'markdown', '.markdown': 'markdown',
+    '.py': 'python', '.pyw': 'python', '.pyi': 'python', '.md': 'markdown', '.markdown': 'markdown',
     '.mdown': 'markdown', '.json': 'json', '.yaml': 'yaml', '.yml': 'yaml',
     '.html': 'html', '.htm': 'html', '.css': 'css', '.js': 'javascript',
     '.mjs': 'javascript', '.cjs': 'javascript', '.toml': 'toml', '.sql': 'sql',
@@ -25,7 +25,7 @@ class Highlighter(QSyntaxHighlighter):
     def __init__(self, document):
         super().__init__(document)
         self.language = 'python'
-        self.style = get_style_by_name('monokai')
+        self.style = AtelierDarkStyle
         self.formats = {}
         self.style_identity = None
         self.python = PythonLexer(ensurenl=False, stripnl=False)

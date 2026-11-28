@@ -5,9 +5,11 @@ from PySide6.QtWidgets import QDialog,QVBoxLayout,QFormLayout,QComboBox,QLineEdi
 
 def local_profiles(window):
     key=window.project_profiles.key(window.root)
-    try:profiles=json.loads(window.settings.value(key+'run_profiles','{}'))
+    try:
+        profiles=json.loads(window.settings.value(key+'run_profiles','{}',type=str))
+        if not isinstance(profiles,dict):profiles={}
     except (TypeError,ValueError):profiles={}
-    return profiles,window.settings.value(key+'active_profile','')
+    return profiles,window.settings.value(key+'active_profile','',type=str)
 
 
 def load_profiles(window):
@@ -16,8 +18,35 @@ def load_profiles(window):
     config = load_project_config(window.root)
     profiles = {**local, **config['profiles']}
     key = window.project_profiles.key(window.root)
-    active = window.settings.value(key + 'active_profile', config['default_profile'])
+    active = window.settings.value(key + 'active_profile', config['default_profile'], type=str)
     return profiles, active
+
+
+def load_dotenv_file(path):
+    values = {}
+    path = Path(path)
+    if not path.is_file() or path.is_symlink():
+        return values
+    try:
+        if path.stat().st_size > 200_000:
+            return values
+        for raw in path.read_text(encoding='utf-8-sig').splitlines():
+            line = raw.strip()
+            if not line or line.startswith('#'):
+                continue
+            if line.startswith('export '):
+                line = line[7:].strip()
+            key, sep, value = line.partition('=')
+            key = key.strip()
+            if not sep or not key or '=' in key or '\x00' in line:
+                continue
+            value = value.strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
+                value = value[1:-1]
+            values[key] = value
+    except (OSError, UnicodeError):
+        return {}
+    return values
 
 
 def resolve_profile(window):
@@ -30,7 +59,9 @@ def resolve_profile(window):
     python=profile_python(window, profile)
     args=profile.get('args',window.run_args)
     if isinstance(args,str):args=shlex.split(args)
-    environment=profile.get('env',{})
+    env_file = profile.get('env_file')
+    dotenv_path = (window.root / env_file) if env_file else (window.root / '.env')
+    environment = {**load_dotenv_file(dotenv_path), **profile.get('env', {})}
     if not valid_python_path(python):raise ValueError(PYTHON_MISSING)
     if not path.is_file():raise ValueError('Çalıştırılacak dosya bulunamadı: '+str(path))
     if not cwd.is_dir():raise ValueError('Çalışma klasörü bulunamadı: '+str(cwd))

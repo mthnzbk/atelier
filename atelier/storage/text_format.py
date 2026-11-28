@@ -74,13 +74,19 @@ def python_encoding(text, encoding, converting):
             text = '\n'.join(lines)
         elif encoding not in ('utf-8', 'utf-8-sig'):
             comment = f'# coding: {encoding}\n'
-            if text.startswith('#!') and '\n' in text:
-                first, rest = text.split('\n', 1)
-                text = first + '\n' + comment + rest
+            if text.startswith('#!'):
+                if '\n' in text:
+                    first, rest = text.split('\n', 1)
+                    text = first + '\n' + comment + rest
+                else:
+                    text = text + '\n' + comment
             else:
                 text = comment + text
     elif cookie:
-        declared = codecs.lookup(cookie.group(1)).name
+        try:
+            declared = codecs.lookup(cookie.group(1)).name
+        except LookupError:
+            declared = encoding
         if encoding != 'utf-8-sig' or declared != 'utf-8':
             encoding = declared
     return text, encoding

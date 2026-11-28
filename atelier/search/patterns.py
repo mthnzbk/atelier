@@ -9,10 +9,13 @@ def pattern(query, regex=False, whole=False, case=False):
     return re.compile(source, re.MULTILINE | (0 if case else re.IGNORECASE))
 
 
-def allowed_file(path, globs):
+def allowed_file(path, globs, root=None):
     patterns = [part.strip() for part in globs.split(',') if part.strip()]
-    return not patterns or any(fnmatch.fnmatch(path.name, item)
-                               or fnmatch.fnmatch(path.as_posix(), item) for item in patterns)
+    if not patterns:
+        return True
+    relative = path.relative_to(root).as_posix() if root and path.is_relative_to(root) else path.as_posix()
+    return any(fnmatch.fnmatch(path.name, item) or fnmatch.fnmatch(relative, item)
+               or fnmatch.fnmatch(path.as_posix(), item) for item in patterns)
 
 
 def fuzzy_score(query, name):

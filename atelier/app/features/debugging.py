@@ -87,7 +87,38 @@ class DebuggingFeatures:
         self.bottom.show()
         self.bottom.setCurrentIndex(2)
         self.output_root = cwd
-        self.debugger.start(path, python, cwd, points, args, environment)
+        filters = ['uncaught', 'raised'] if self.debug_catch_raised else ['uncaught']
+        self.debugger.start(
+            path, python, cwd, points, args, environment,
+            just_my_code=self.debug_just_my_code, exception_filters=filters)
+
+    def set_debug_just_my_code(self, enabled):
+        self.debug_just_my_code = bool(enabled)
+        self.settings.setValue('debug_just_my_code', self.debug_just_my_code)
+
+    def set_debug_catch_raised(self, enabled):
+        self.debug_catch_raised = bool(enabled)
+        self.settings.setValue('debug_catch_raised', self.debug_catch_raised)
+        if self.debugger.active:
+            filters = ['uncaught', 'raised'] if self.debug_catch_raised else ['uncaught']
+            self.debugger.send('setExceptionBreakpoints', {'filters': filters})
+
+    def eval_debug_console(self):
+        expression = self.debug_console_input.text().strip()
+        if not expression:
+            return
+        self.debug_console_input.clear()
+        self.debug_console_output.appendPlainText('>>> ' + expression)
+        if self.debugger.thread is None or self.debugger.frame_id is None:
+            self.debug_console_output.appendPlainText('(İfade değerlendirmek için debugger duraklatılmış olmalı.)')
+            return
+
+        def receive(result):
+            value = result.get('result', '')
+            type_name = result.get('type', '')
+            self.debug_console_output.appendPlainText(
+                f'{value}  ({type_name})' if type_name else str(value))
+        self.debugger.evaluate(expression, receive, context='repl')
 
     def debug_state(self, state):
         for action in self.debug_toolbar_actions:

@@ -272,41 +272,6 @@ class StudioIntegration(unittest.TestCase):
         finally:
             settings.close()
 
-    def test_project_notes_filter_navigate_and_refresh_open_files(self):
-        window = self.window
-        closed = self.root / 'closed_notes.py'
-        closed.write_text('fake = "# FIXME: string"\n# TODO: Check input\n', encoding='utf-8')
-        (self.root / 'theme.css').write_text('/* FIXME: Improve contrast */\n', encoding='utf-8')
-        ignored = self.root / '.venv'
-        ignored.mkdir()
-        (ignored / 'ignored.py').write_text('# TODO: Ignore\n', encoding='utf-8')
-        edited = self.file('working.py', '# TODO: disk version\n')
-        edited.editor.setPlainText('# FIXME: unsaved change\n')
-        window.actions['project_notes'].trigger()
-        panel = window.notes_panel
-        self.wait(lambda: len(panel.rows) == 3)
-        self.assertEqual({'Check input', 'Improve contrast', 'unsaved change'},
-                         {row['text'] for row in panel.rows})
-        panel.kind.setCurrentText('FIXME')
-        self.assertEqual(2, panel.listing.topLevelItemCount())
-        panel.kind.setCurrentText('Tümü')
-        panel.filter.setText('closed_notes')
-        self.assertEqual(1, panel.listing.topLevelItemCount())
-        item = panel.listing.topLevelItem(0)
-        self.assertEqual('2', item.text(3))
-        panel.listing.itemClicked.emit(item, 0)
-        self.assertEqual(closed, window.current.path)
-        self.assertEqual(1, window.editor.textCursor().blockNumber())
-        self.assertEqual(2, window.editor.textCursor().positionInBlock())
-        panel.filter.clear()
-        edited.editor.setPlainText('# TODO: changed while visible\n')
-        self.wait(lambda: any(row['text'] == 'changed while visible' for row in panel.rows))
-        other = self.root / 'other-project'
-        other.mkdir()
-        (other / 'read.py').write_text('# FIXME: other project\n', encoding='utf-8')
-        window.set_project(other)
-        self.wait(lambda: len(panel.rows) == 1 and panel.rows[0]['text'] == 'other project')
-
     def test_peek_definition_opens_inline_and_navigates_on_request(self):
         from PySide6.QtWidgets import QPushButton
 
@@ -632,10 +597,10 @@ class StudioIntegration(unittest.TestCase):
         QTest.keyClicks(editor, 'return name')
         self.assertEqual('def greet(name):\n    return name', editor.toPlainText())
         palette = CommandPalette(w)
-        palette.query.setText('test panel')
-        self.assertEqual(1, palette.listing.count())
+        palette.query.setText('terminali aç')
+        self.assertGreaterEqual(palette.listing.count(), 1)
         palette.execute()
-        self.assertIs(w.test_panel, w.bottom.currentWidget())
+        self.assertIs(w.terminal_tabs, w.bottom.currentWidget())
 
     def test_web_language_highlighting_and_html_completion(self):
         w = self.window
@@ -867,9 +832,7 @@ class StudioIntegration(unittest.TestCase):
         window.editor.setPlainText('print(42)')
         window.run_file()
         window.start_debug()
-        window.test_panel.start('run')
         self.assertEqual([PYTHON_MISSING, PYTHON_MISSING], self.messages)
-        self.assertEqual(PYTHON_MISSING, window.test_panel.label.text())
         self.assertEqual('print(42)', window.editor.toPlainText())
 
     def test_python_status_explains_broken_venv_and_restarts_lsp(self):
@@ -943,8 +906,7 @@ class StudioIntegration(unittest.TestCase):
             self.assertFalse(window.git_reads)
             window.run_file()
             window.run_project_task('probe')
-            window.test_panel.start('run')
-            self.assertEqual(3, len(self.messages))
+            self.assertEqual(2, len(self.messages))
             self.assertTrue(all('Proje güveni' in message for message in self.messages))
             window.set_project_trust(True)
             self.wait(lambda: window.lsp.initialized and window.terminal.ready)
@@ -1256,24 +1218,6 @@ class StudioIntegration(unittest.TestCase):
         check = subprocess.run(['git', 'check-ignore', '__pycache__/sample.pyc', 'dist/keep.txt'],
                                cwd=self.root, capture_output=True, check=True)
         self.assertEqual([b'__pycache__/sample.pyc'], check.stdout.splitlines())
-
-    def test_test_panel_discovery_execution_and_navigation(self):
-        w = self.window
-        self.file('test_sample.py', 'def test_ok():\n    assert 6 * 7 == 42\n\ndef test_failure():\n    assert 1 == 2\n')
-        w.show_tests()
-        w.test_panel.start('collect')
-        self.wait(lambda: w.test_panel.process.state() == QProcess.ProcessState.NotRunning and len(w.test_panel.items) == 2)
-        w.test_panel.start('run')
-        self.wait(lambda: w.test_panel.process.state() == QProcess.ProcessState.NotRunning and len(w.test_panel.results) == 2)
-        self.assertEqual('passed', w.test_panel.results['test_sample.py::test_ok']['outcome'])
-        self.assertEqual('failed', w.test_panel.results['test_sample.py::test_failure']['outcome'])
-        item = w.test_panel.items['test_sample.py::test_failure']
-        w.test_panel.open_result(item)
-        self.assertEqual('test_sample.py', w.current.path.name)
-        self.assertEqual(4, w.editor.textCursor().blockNumber())
-        w.test_panel.tree.setCurrentItem(w.test_panel.items['test_sample.py::test_ok'])
-        w.test_panel.run_selected()
-        self.wait(lambda: w.test_panel.process.state() == QProcess.ProcessState.NotRunning and len(w.test_panel.results) == 1)
 
     def test_conditional_debugger_watch_and_variable_edit(self):
         w = self.window

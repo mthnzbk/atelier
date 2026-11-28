@@ -14,9 +14,63 @@ class SearchFeatures:
     def show_find(self):
         self.find_bar.show()
         if self.editor and self.editor.textCursor().hasSelection():
-            self.find_text.setText(self.editor.textCursor().selectedText())
+            self.find_text.setText(self.editor.textCursor().selectedText().replace('\u2029', '\n'))
         self.find_text.setFocus()
         self.find_text.selectAll()
+        self.update_find_highlights()
+
+    def hide_find(self):
+        self.find_bar.hide()
+        if hasattr(self, 'find_count'):
+            self.find_count.setText('')
+        for doc in self.documents:
+            for editor in doc.editors:
+                if editor.find_highlights:
+                    editor.find_highlights = []
+                    editor.refresh_multi()
+        if self.editor:
+            self.editor.setFocus()
+
+    def update_find_highlights(self):
+        if not self.editor:
+            return
+        if self.find_bar.isHidden() or not self.find_text.text():
+            self.editor.find_highlights = []
+            self.editor.refresh_multi()
+            if hasattr(self, 'find_count'):
+                self.find_count.setText('')
+            return
+        source = self.editor.toPlainText()
+        try:
+            matches = list(self.search_matcher().finditer(source))
+        except re.error as error:
+            self.editor.find_highlights = []
+            self.editor.refresh_multi()
+            if hasattr(self, 'find_count'):
+                self.find_count.setText('Hatalı regex')
+            self.statusBar().showMessage(str(error), 4000)
+            return
+        highlights = []
+        cursor_start = self.editor.textCursor().selectionStart()
+        current_index = 0
+        for index, match in enumerate(matches[:1500], 1):
+            start = units(source[:match.start()])
+            end = units(source[:match.end()])
+            if start == cursor_start:
+                current_index = index
+            mark = QTextCursor(self.editor.document())
+            mark.setPosition(start)
+            mark.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+            highlights.append(mark)
+        self.editor.find_highlights = highlights
+        self.editor.refresh_multi()
+        if hasattr(self, 'find_count'):
+            if not matches:
+                self.find_count.setText('0 eşleşme')
+            elif current_index:
+                self.find_count.setText(f'{current_index} / {len(matches)}')
+            else:
+                self.find_count.setText(f'{len(matches)} eşleşme')
 
     def search_matcher(self):
         from atelier.search.patterns import pattern
@@ -33,6 +87,7 @@ class SearchFeatures:
             self.statusBar().showMessage(str(error), 5000)
             return
         if not matches:
+            self.update_find_highlights()
             self.statusBar().showMessage('Eşleşme bulunamadı.', 3000)
             return
         cursor = self.editor.textCursor()
@@ -50,6 +105,7 @@ class SearchFeatures:
         self.editor.reveal_line(cursor.blockNumber())
         self.editor.setTextCursor(cursor)
         self.editor.centerCursor()
+        self.update_find_highlights()
 
     def replace_one(self):
         if not self.editor or not self.find_text.text():

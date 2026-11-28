@@ -22,10 +22,7 @@ PYGMENTS_MODULES = (
     "lexers.javascript", "lexers.configs", "lexers.sql", "styles.monokai", "styles.friendly",
 )
 TOOL_DISTRIBUTIONS = (
-    "python-lsp-server", "python-lsp-jsonrpc", "jedi", "parso", "pluggy",
-    "docstring-to-markdown", "importlib-metadata", "zipp", "typing-extensions",
-    "pycodestyle", "pyflakes", "autopep8", "debugpy",
-    "pytest", "coverage", "iniconfig", "packaging", "colorama", "pygments", "tomli",
+    "debugpy",
 )
 
 
@@ -40,7 +37,6 @@ def compiler_command(output, compiler="msvc"):
         "--noinclude-custom-mode=pygments:bytecode",
         *(f"--include-module=pygments.{name}" for name in PYGMENTS_MODULES),
         "--include-package=markdown.extensions",
-        "--include-package-data=qtawesome",
         "--include-distribution-metadata=Markdown",
         f"--include-data-dir={assets}=atelier/assets",
         f"--windows-icon-from-ico={output / 'atelier.ico'}",
@@ -52,7 +48,7 @@ def compiler_command(output, compiler="msvc"):
         f"--product-version={APP_VERSION}",
         f"--output-filename={EXE_NAME}",
         f"--output-dir={output}",
-        str(PROJECT_ROOT / "main.py"),
+        str(PROJECT_ROOT / ("main.pyw" if (PROJECT_ROOT / "main.pyw").is_file() else "main.py")),
     ]
 
 
@@ -68,10 +64,17 @@ def write_windows_icon(target):
 
 
 def stage_support(bundle):
+    from atelier.runtime.paths import find_tool_binary
     support = bundle / "support"
     support.mkdir()
-    for name in ("python_tool.py", "pytest_host.py", "import_index.py"):
+    for name in ("python_tool.py", "import_index.py"):
         shutil.copyfile(PROJECT_ROOT / "atelier" / "workers" / name, support / name)
+    bin_dir = support / "bin"
+    bin_dir.mkdir()
+    for tool in ("ty", "ruff"):
+        binary = find_tool_binary(tool)
+        if binary and Path(binary).is_file():
+            shutil.copyfile(binary, bin_dir / Path(binary).name)
     for name in TOOL_DISTRIBUTIONS:
         package = distribution(name)
         for entry in package.files or ():

@@ -4,6 +4,7 @@ import hashlib
 import os
 from pathlib import Path
 from PySide6.QtCore import QStandardPaths
+from atelier.storage.atomic import atomic_write_text
 
 
 class SessionStore:
@@ -12,9 +13,9 @@ class SessionStore:
         if settings.format() == settings.Format.IniFormat:
             directory = Path(settings.fileName()).parent / '.atelier-session'
         else:
-            directory = Path(
-                QStandardPaths.writableLocation(
-                    QStandardPaths.StandardLocation.AppLocalDataLocation)) / 'recovery'
+            base = QStandardPaths.writableLocation(
+                QStandardPaths.StandardLocation.AppLocalDataLocation)
+            directory = (Path(base) if base else Path.home() / '.atelier') / 'recovery'
         directory.mkdir(parents=True, exist_ok=True)
         self.legacy_path = directory / 'session.json'
         self.path = self.legacy_path
@@ -37,7 +38,4 @@ class SessionStore:
         return {}
 
     def save(self, value):
-        temporary = self.path.with_suffix('.tmp')
-        temporary.write_text(json.dumps({'version': 1, **value},
-                             ensure_ascii=False), encoding='utf-8')
-        os.replace(temporary, self.path)
+        atomic_write_text(self.path, json.dumps({'version': 1, **value}, ensure_ascii=False))

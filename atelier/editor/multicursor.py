@@ -21,7 +21,7 @@ class MultiCursorMixin:
             cursor.select(QTextCursor.SelectionType.WordUnderCursor)
             self.setTextCursor(cursor)
             return
-        value = cursor.selectedText()
+        value = cursor.selectedText().replace('\u2029', '\n')
         match = self.document().find(value, cursor.selectionEnd())
         if match.isNull():
             match = self.document().find(value, 0)
@@ -32,17 +32,24 @@ class MultiCursorMixin:
             self.refresh_multi()
 
     def refresh_multi(self):
+        self.reset_cursor_blink()
         self.setExtraSelections(getattr(self, 'base_selections', []))
         self.viewport().update()
 
     def setExtraSelections(self, selections):
         self.base_selections = list(selections)
         combined = list(selections)
-        for cursor in getattr(self, 'secondary_cursors', []):
+        for cursor in getattr(self, 'find_highlights', []):
             selection = QTextEdit.ExtraSelection()
             selection.cursor = cursor
-            selection.format.setBackground(QColor(124, 156, 255, 75))
+            selection.format.setBackground(QColor(245, 158, 11, 65))
             combined.append(selection)
+        for cursor in getattr(self, 'secondary_cursors', []):
+            if cursor.hasSelection():
+                selection = QTextEdit.ExtraSelection()
+                selection.cursor = cursor
+                selection.format.setBackground(QColor(110, 168, 254, 80))
+                combined.append(selection)
         for line, executed in getattr(self, 'coverage_lines', {}).items():
             block = self.document().findBlockByNumber(line - 1)
             if not block.isValid():
@@ -104,6 +111,9 @@ class MultiCursorMixin:
             self.secondary_cursors.clear()
             self.refresh_multi()
             return True
+        if key in (Qt.Key.Key_Shift, Qt.Key.Key_Control, Qt.Key.Key_Alt, Qt.Key.Key_AltGr,
+                   Qt.Key.Key_Meta, Qt.Key.Key_CapsLock, Qt.Key.Key_NumLock, Qt.Key.Key_ScrollLock):
+            return False
         if event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier):
             if key in (Qt.Key.Key_Z, Qt.Key.Key_Y):
                 self.secondary_cursors.clear()

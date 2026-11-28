@@ -42,12 +42,14 @@ class RecentProjects:
         self._save([{"path": path, "pinned": pinned}, *records])
 
     def toggle_pin(self, path):
+        target = os.path.normcase(str(Path(path).resolve()))
         records = self.entries()
         for record in records:
-            if record["path"] == path:
+            if os.path.normcase(record["path"]) == target:
                 record["pinned"] = not record["pinned"]
                 self._save(records)
                 return
 
     def forget(self, path):
-        self._save([record for record in self.entries() if record["path"] != path])
+        target = os.path.normcase(str(Path(path).resolve()))
+        self._save([record for record in self.entries() if os.path.normcase(record["path"]) != target])

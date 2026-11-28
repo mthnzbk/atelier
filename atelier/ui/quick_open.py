@@ -18,7 +18,8 @@ class FileIndex(QThread):
         for folder, dirs, files in os.walk(self.root):
             if self.isInterruptionRequested():
                 return
-            dirs[:] = [d for d in dirs if d not in IGNORED and not Path(folder, d).is_symlink()]
+            dirs[:] = [d for d in dirs if d not in IGNORED and not Path(folder, d).is_symlink()
+                       and not (Path(folder, d) / 'pyvenv.cfg').is_file()]
             for name in files:
                 path = Path(folder, name)
                 if not path.is_symlink():

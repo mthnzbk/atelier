@@ -4,7 +4,7 @@ from atelier.editor.multicursor import MultiCursorMixin
 
 from PySide6.QtCore import QTimer, Qt, Signal, QSize
 from PySide6.QtGui import QColor, QFont, QPainter, QTextCursor
-from PySide6.QtWidgets import QListWidget, QPlainTextEdit, QWidget
+from PySide6.QtWidgets import QApplication, QListWidget, QPlainTextEdit, QWidget
 
 
 def units(text):
@@ -42,12 +42,16 @@ class Editor(MultiCursorMixin, QPlainTextEdit):
     hover_requested = Signal(object)
     breakpoint_toggled = Signal(int)
     quick_fix_requested = Signal()
+    zoom_requested = Signal(int)
 
     def __init__(self):
         super().__init__()
         self.secondary_cursors = []
-        self.coverage_lines = {}
+        self.find_highlights = []
         self.show_active_guide = True
+        self.caret_blink_on = True
+        self.caret_blink_timer = QTimer(self)
+        self.caret_blink_timer.timeout.connect(self._toggle_cursor_blink)
         self.setFont(QFont('Consolas', 12))
         self.setTabStopDistance(self.fontMetrics().horizontalAdvance(' ') * 4)
         self.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
@@ -134,10 +138,42 @@ class Editor(MultiCursorMixin, QPlainTextEdit):
         self.hover_position = None
         super().leaveEvent(event)
 
+    def _toggle_cursor_blink(self):
+        if not self.secondary_cursors or not self.hasFocus():
+            self.caret_blink_timer.stop()
+            self.caret_blink_on = True
+            return
+        self.caret_blink_on = not self.caret_blink_on
+        self.viewport().update()
+
+    def reset_cursor_blink(self):
+        self.caret_blink_on = True
+        flash = QApplication.cursorFlashTime() if QApplication.instance() else 1000
+        if self.secondary_cursors and self.hasFocus() and flash > 0:
+            self.caret_blink_timer.start(max(120, flash // 2))
+        else:
+            self.caret_blink_timer.stop()
+
+    def focusInEvent(self, event):
+        super().focusInEvent(event)
+        self.reset_cursor_blink()
+
     def focusOutEvent(self, event):
         self.popup.hide()
         if hasattr(self,'signature_popup'):self.signature_popup.hide()
+        self.caret_blink_timer.stop()
+        self.caret_blink_on = False
+        self.viewport().update()
         super().focusOutEvent(event)
+
+    def wheelEvent(self, event):
+        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            delta = event.angleDelta().y()
+            if delta:
+                self.zoom_requested.emit(1 if delta > 0 else -1)
+            event.accept()
+            return
+        super().wheelEvent(event)
 
     def gutter_width(self):
         return 43 + self.fontMetrics().horizontalAdvance('9') * len(str(max(1, self.blockCount())))
@@ -168,7 +204,9 @@ class Editor(MultiCursorMixin, QPlainTextEdit):
 
     def paint_gutter(self, event):
         painter = QPainter(self.gutter)
-        painter.fillRect(event.rect(), self.palette().window())
+        painter.fillRect(event.rect(), self.palette().base())
+        painter.setPen(self.palette().mid().color())
+        painter.drawLine(self.gutter.width() - 1, event.rect().top(), self.gutter.width() - 1, event.rect().bottom())
         block = self.firstVisibleBlock()
         top = round(self.blockBoundingGeometry(block).translated(self.contentOffset()).top())
         while block.isValid() and top <= event.rect().bottom():
@@ -187,8 +225,6 @@ class Editor(MultiCursorMixin, QPlainTextEdit):
                     else:
                         painter.drawLine(x-4,y-2,x,y+2)
                         painter.drawLine(x,y+2,x+4,y-2)
-                if line+1 in self.coverage_lines:
-                    painter.fillRect(0,top,3,height,QColor('#34d399' if self.coverage_lines[line+1] else '#fb7185'))
                 if line in self.diagnostic_lines:
                     painter.setBrush(QColor('#f87171' if self.diagnostic_lines[line] == 1 else '#fbbf24'))
                     painter.setPen(Qt.PenStyle.NoPen)
@@ -246,9 +282,11 @@ class Editor(MultiCursorMixin, QPlainTextEdit):
                 block = self.document().findBlockByNumber(self.structure.regions[line] + 1)
             else:
                 block = block.next()
-        for cursor in self.secondary_cursors:
-            rect = self.cursorRect(cursor)
-            painter.drawLine(rect.left(),rect.top(),rect.left(),rect.bottom())
+        if self.secondary_cursors and self.hasFocus() and self.caret_blink_on:
+            caret_color = self.palette().text().color()
+            for cursor in self.secondary_cursors:
+                rect = self.cursorRect(cursor)
+                painter.fillRect(rect.left(), rect.top(), max(2, self.cursorWidth()), rect.height(), caret_color)
 
     def keyPressEvent(self, event):
         if self.multi_key(event):
@@ -288,6 +326,13 @@ class Editor(MultiCursorMixin, QPlainTextEdit):
                 self.insertPlainText(' '*getattr(self,'indent_width',4))
             return
         if self.language != 'python':
+            if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                cursor = self.textCursor()
+                before = cursor.block().text().encode('utf-16-le')[:cursor.positionInBlock() * 2].decode('utf-16-le', 'ignore')
+                indent = re.match(r'\s*', before).group()
+                extra = ' ' * getattr(self, 'indent_width', 2) if self.language in ('json', 'css', 'javascript') and before.rstrip().endswith(('{', '[')) else ''
+                self.insertPlainText('\n' + indent + extra)
+                return
             typed = event.text()
             super().keyPressEvent(event)
             if self.language == 'html' and not getattr(self, 'large_file', False) and getattr(self, 'auto_completion', True):
@@ -319,7 +364,7 @@ class Editor(MultiCursorMixin, QPlainTextEdit):
             if opening == '(':
                 self.signature_requested.emit()
             return
-        if event.text() in (')', ']', '}') and self.document().characterAt(self.textCursor().position()) == event.text():
+        if event.text() in (')', ']', '}') and not self.textCursor().hasSelection() and self.document().characterAt(self.textCursor().position()) == event.text():
             self.moveCursor(QTextCursor.MoveOperation.NextCharacter)
             return
         if key == Qt.Key.Key_Backspace and not self.textCursor().hasSelection():
@@ -369,9 +414,10 @@ class Editor(MultiCursorMixin, QPlainTextEdit):
         cursor.endEditBlock()
 
     def toggle_comment(self):
+        marker = {'javascript': '//', 'sql': '--'}.get(self.language, '#')
         first, last = self.selected_blocks()
         blocks = [self.document().findBlockByNumber(i) for i in range(first, last + 1)]
-        uncomment = all(not b.text().strip() or b.text().lstrip().startswith('#') for b in blocks)
+        uncomment = all(not b.text().strip() or b.text().lstrip().startswith(marker) for b in blocks)
         cursor = self.textCursor()
         cursor.beginEditBlock()
         for block in reversed(blocks):
@@ -381,12 +427,89 @@ class Editor(MultiCursorMixin, QPlainTextEdit):
             indent = len(text) - len(text.lstrip())
             cursor.setPosition(block.position() + indent)
             if uncomment:
-                count = 2 if text[indent:].startswith('# ') else 1
+                count = len(marker) + 1 if text[indent:].startswith(marker + ' ') else len(marker)
                 cursor.setPosition(cursor.position() + count, QTextCursor.MoveMode.KeepAnchor)
                 cursor.removeSelectedText()
             else:
-                cursor.insertText('# ')
+                cursor.insertText(marker + ' ')
         cursor.endEditBlock()
+
+    def move_lines(self, delta):
+        first, last = self.selected_blocks()
+        count = self.blockCount()
+        if (delta < 0 and first == 0) or (delta > 0 and last >= count - 1):
+            return
+        lines = self.toPlainText().split('\n')
+        segment = lines[first:last + 1]
+        if delta < 0:
+            lines[first - 1:last + 1] = [*segment, lines[first - 1]]
+            new_first, new_last = first - 1, last - 1
+        else:
+            lines[first:last + 2] = [lines[last + 1], *segment]
+            new_first, new_last = first + 1, last + 1
+        cursor = self.textCursor()
+        had_selection = cursor.hasSelection()
+        column = cursor.positionInBlock()
+        cursor.beginEditBlock()
+        cursor.select(QTextCursor.SelectionType.Document)
+        cursor.insertText('\n'.join(lines))
+        cursor.endEditBlock()
+        start_block = self.document().findBlockByNumber(new_first)
+        if had_selection:
+            end_block = self.document().findBlockByNumber(new_last)
+            cursor.setPosition(start_block.position())
+            cursor.setPosition(end_block.position() + end_block.length() - 1, QTextCursor.MoveMode.KeepAnchor)
+        else:
+            cursor.setPosition(start_block.position() + min(column, max(0, start_block.length() - 1)))
+        self.setTextCursor(cursor)
+
+    def duplicate_lines(self):
+        cursor = self.textCursor()
+        if cursor.hasSelection():
+            selected = cursor.selectedText().replace('\u2029', '\n')
+            end = cursor.selectionEnd()
+            cursor.beginEditBlock()
+            cursor.setPosition(end)
+            cursor.insertText(selected)
+            cursor.endEditBlock()
+            cursor.setPosition(end)
+            cursor.setPosition(end + units(selected), QTextCursor.MoveMode.KeepAnchor)
+            self.setTextCursor(cursor)
+            return
+        first, last = self.selected_blocks()
+        doc = self.document()
+        lines = [doc.findBlockByNumber(i).text() for i in range(first, last + 1)]
+        last_block = doc.findBlockByNumber(last)
+        insert_pos = last_block.position() + last_block.length() - 1
+        column = cursor.positionInBlock()
+        cursor.beginEditBlock()
+        cursor.setPosition(insert_pos)
+        cursor.insertText('\n' + '\n'.join(lines))
+        cursor.endEditBlock()
+        target_block = doc.findBlockByNumber(last + 1)
+        cursor.setPosition(target_block.position() + min(column, max(0, target_block.length() - 1)))
+        self.setTextCursor(cursor)
+
+    def delete_lines(self):
+        first, last = self.selected_blocks()
+        doc = self.document()
+        start_block = doc.findBlockByNumber(first)
+        end_block = doc.findBlockByNumber(last)
+        cursor = self.textCursor()
+        cursor.beginEditBlock()
+        if last < self.blockCount() - 1:
+            next_block = doc.findBlockByNumber(last + 1)
+            cursor.setPosition(start_block.position())
+            cursor.setPosition(next_block.position(), QTextCursor.MoveMode.KeepAnchor)
+        elif first > 0:
+            prev_block = doc.findBlockByNumber(first - 1)
+            cursor.setPosition(prev_block.position() + prev_block.length() - 1)
+            cursor.setPosition(end_block.position() + end_block.length() - 1, QTextCursor.MoveMode.KeepAnchor)
+        else:
+            cursor.select(QTextCursor.SelectionType.Document)
+        cursor.removeSelectedText()
+        cursor.endEditBlock()
+        self.setTextCursor(cursor)
 
     def accept_completion(self, item):
         self.popup.hide()

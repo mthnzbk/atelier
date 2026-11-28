@@ -69,19 +69,21 @@ class FileMonitor(QObject):
         self.debounce.start()
 
     def check(self):
+        retry = set()
         for doc, (path, known) in list(self.entries.items()):
             stat = self.stat(path)
             if stat == self.stats.get(doc) and path not in self.dirty:
                 continue
-            self.stats[doc] = stat
             try:
                 actual = fingerprint(path)
             except OSError:
+                retry.add(path)
                 continue
+            self.stats[doc] = stat
             if actual != known:
                 self.entries[doc] = (path, actual)
                 self.changed.emit(doc, actual)
-        self.dirty.clear()
+        self.dirty = retry
         self.rewatch()
 
     def has_conflict(self, doc, target):

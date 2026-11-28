@@ -9,7 +9,6 @@ from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
 from atelier.projects.settings import SAVE_ACTIONS
 from atelier.languages.formatting import LANGUAGES as WEB_FORMAT_LANGUAGES
 from atelier.runtime.tasks import TaskWorker
-from atelier.storage.history import HistoryDialog
 from atelier.storage.text_format import ENCODINGS, NEWLINES, encode_text_file, read_text_file
 from atelier.editor.document import Document
 
@@ -36,11 +35,6 @@ class FilesFeatures:
         self.tabs.setCurrentWidget(doc)
         self.open_document(doc)
         self.file_monitor.track(doc)
-        self.notes_panel.source_changed(doc)
-        if doc.path and str(doc.path) in self.coverage_data:
-            for editor in doc.editors:
-                editor.coverage_lines = dict(self.coverage_data[str(doc.path)])
-            doc.paint_diagnostics()
         doc.editor.setFocus()
         return doc
 
@@ -206,7 +200,9 @@ class FilesFeatures:
         doc.save_worker = worker
 
         def receive(edits):
-            if self.closing or doc.save_worker is not worker or doc not in self.documents or doc.path != target or self.root != root:
+            if self.closing or doc.save_worker is not worker or doc not in self.documents or self.root != root:
+                return
+            if not manual and doc.path != target:
                 return
             if doc.edit_generation != generation or doc.editor.toPlainText() != source:
                 self.statusBar().showMessage('Belge yeniden düzenlendiği için biçimlendirme sonucu uygulanmadı.', 4000)
@@ -254,19 +250,19 @@ class FilesFeatures:
                 if choice != QMessageBox.StandardButton.Yes:
                     return False
             text = doc.editor.toPlainText()
-            if target.exists() and not doc.large_file:
-                try:
-                    old, _ = read_text_file(target, doc.text_format.encoding if doc.path == target else None)
-                    self.file_history.snapshot(target, old)
-                except (OSError, ValueError, LookupError, SyntaxError) as error:
-                    self.statusBar().showMessage('Önceki sürüm geçmişe yazılamadı: ' + str(error), 5000)
             text_format = replace(doc.text_format, encoding=encoding) if encoding else doc.text_format
             payload, text, text_format = encode_text_file(
                 target, text, doc.saved_text if doc.path else '', text_format, converting=bool(encoding))
             # Replace atomically so interrupted writes do not truncate existing files.
             temporary = target.with_name(target.name + '.' + uuid.uuid4().hex + '.tmp')
             try:
-                temporary.write_bytes(payload)
+                with temporary.open('wb') as handle:
+                    handle.write(payload)
+                    handle.flush()
+                    try:
+                        os.fsync(handle.fileno())
+                    except OSError:
+                        pass
                 expected = self.file_monitor.stat(target)
                 for delay in (0.015, 0.035, 0.070, 0.120, None):
                     try:
@@ -302,18 +298,13 @@ class FilesFeatures:
         self.sync_document(doc)
         if self.lsp.initialized and doc.synced is not None:
             self.lsp.notify('textDocument/didSave', {'textDocument': {'uri': doc.uri}})
+            self.lsp.pull_diagnostics(doc.uri, doc.version)
         doc.editor.document().setModified(False)
         doc.saved_text = text
-        if not doc.large_file:
-            try:
-                self.file_history.snapshot(target, text)
-            except OSError as error:
-                self.statusBar().showMessage('Geçmiş kaydı yazılamadı: ' + str(error), 5000)
         doc.external_pending = False
         doc.external_bar.hide()
         self.file_monitor.track(doc)
         self.refresh_tabs()
-        self.notes_panel.source_changed(doc)
         self.update_position()
         if doc is self.current or target == self.root / 'atelier.toml':
             self.profile_selector.refresh()
@@ -369,13 +360,13 @@ class FilesFeatures:
         for editor in doc.editors:
             editor.signature_timer.stop()
             editor.hover_timer.stop()
+            editor.caret_blink_timer.stop()
             editor.popup.hide()
             editor.signature_popup.hide()
         self.file_monitor.untrack(doc)
         if self.lsp.initialized and doc.synced is not None:
             self.lsp.notify('textDocument/didClose', {'textDocument': {'uri': doc.uri}})
         self.documents.remove(doc)
-        self.notes_panel.source_changed(doc)
         self.tabs.removeTab(self.tabs.indexOf(doc))
         doc.deleteLater()
         self.refresh_problems()
@@ -383,7 +374,6 @@ class FilesFeatures:
     def external_changed(self, doc, digest):
         if doc not in self.documents:
             return
-        self.notes_panel.source_changed(doc)
         doc.external_pending = True
         doc.external_label.setText('Dosya diskte silindi. Yerel içeriğiniz korunuyor.' if digest is None else
                                    'Dosya başka bir uygulama tarafından değiştirildi. Yerel içeriğiniz korunuyor.')
@@ -442,9 +432,3 @@ class FilesFeatures:
                 self.statusBar().showMessage('HTML dosyası kaydedildi.', 4000)
             except OSError as error:
                 self.message(str(error))
-
-    def show_file_history(self):
-        if self.current and self.current.path:
-            HistoryDialog(self, self.current).exec()
-        else:
-            self.message('Geçmiş için önce dosyayı kaydedin.')

@@ -1,25 +1,71 @@
-"""Interactive embedded VT terminal with a persistent project shell."""
+"""Interactive embedded VT terminal with ANSI colors and clickable paths."""
 import json
+import re
+from pathlib import Path
 import pyte
 from atelier.runtime.paths import worker_command
 from atelier.ui.icons import for_text
 from PySide6.QtCore import Qt, QProcess, QTimer, Signal
-from PySide6.QtGui import QTextCursor, QKeySequence, QPainter
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QPlainTextEdit, QPushButton, QLabel, QApplication
+from PySide6.QtGui import QColor, QKeySequence, QPainter, QTextCharFormat, QTextCursor
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QTextEdit, QVBoxLayout, QWidget
+
+
+ANSI_DARK = {
+    'black': '#475569', 'red': '#f87171', 'green': '#34d399', 'brown': '#fbbf24',
+    'blue': '#60a5fa', 'magenta': '#c084fc', 'cyan': '#22d3ee', 'white': '#e2e8f0',
+    'brightblack': '#64748b', 'brightred': '#fca5a5', 'brightgreen': '#6ee7b7',
+    'brightyellow': '#fde047', 'brightblue': '#93c5fd', 'brightmagenta': '#d8b4fe',
+    'brightcyan': '#67e8f9', 'brightwhite': '#f8fafc', 'yellow': '#fbbf24',
+}
+ANSI_LIGHT = {
+    'black': '#1e293b', 'red': '#dc2626', 'green': '#059669', 'brown': '#b45309',
+    'blue': '#2563eb', 'magenta': '#9333ea', 'cyan': '#0891b2', 'white': '#475569',
+    'brightblack': '#64748b', 'brightred': '#ef4444', 'brightgreen': '#10b981',
+    'brightyellow': '#ca8a04', 'brightblue': '#3b82f6', 'brightmagenta': '#a855f7',
+    'brightcyan': '#06b6d4', 'brightwhite': '#334155', 'yellow': '#b45309',
+}
+TRACEBACK_RE = re.compile(r'File "([^"]+)", line (\d+)')
+DIAGNOSTIC_RE = re.compile(r'([A-Za-z0-9_./\\-]+\.(?:pyw?|html?|css|[mc]?js|json|ya?ml|toml)):(\d+)')
+
+
+def resolve_ansi_color(name, light=False):
+    if not name or name == 'default':
+        return None
+    table = ANSI_LIGHT if light else ANSI_DARK
+    if name in table:
+        return QColor(table[name])
+    if len(name) == 6 and all(ch in '0123456789abcdefABCDEF' for ch in name):
+        return QColor('#' + name)
+    return None
 
 
 class TerminalView(QPlainTextEdit):
     input = Signal(str)
     resized = Signal()
+    navigate = Signal(str, int)
 
-    def __init__(self):
+    def __init__(self, root_provider=None):
         super().__init__()
+        self.root_provider = root_provider
         self.terminal_cursor = None
         self.setReadOnly(True)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         self.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         self.setStyleSheet('QPlainTextEdit {font-family:Consolas; font-size:11pt;}')
+
+    def mouseReleaseEvent(self, event):
+        super().mouseReleaseEvent(event)
+        if event.button() == Qt.MouseButton.LeftButton and not self.textCursor().hasSelection() and self.root_provider:
+            line_text = self.cursorForPosition(event.position().toPoint()).block().text()
+            match = TRACEBACK_RE.search(line_text) or DIAGNOSTIC_RE.search(line_text)
+            if match:
+                raw_path = Path(match[1])
+                if not str(raw_path).startswith('<'):
+                    root = self.root_provider()
+                    full = (Path(root) / raw_path).resolve() if (root and not raw_path.is_absolute()) else raw_path
+                    if full.is_file():
+                        self.navigate.emit(str(full), max(0, int(match[2]) - 1))
 
     def set_terminal_cursor(self, cursor):
         self.terminal_cursor = QTextCursor(cursor) if cursor is not None else None
@@ -48,14 +94,18 @@ class TerminalView(QPlainTextEdit):
             self.input.emit(QApplication.clipboard().text())
             return
         ctrl = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
+        alt = bool(event.modifiers() & Qt.KeyboardModifier.AltModifier)
         shift = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+        if ctrl and alt and event.text() and event.text().isprintable():
+            self.input.emit(event.text())
+            return
         if ctrl and event.key() == Qt.Key.Key_C:
             if self.textCursor().hasSelection() or shift:
                 self.copy()
             else:
                 self.input.emit('\x03')
             return
-        if ctrl and Qt.Key.Key_A <= event.key() <= Qt.Key.Key_Z:
+        if ctrl and not alt and Qt.Key.Key_A <= event.key() <= Qt.Key.Key_Z:
             self.input.emit(chr(event.key() - Qt.Key.Key_A + 1))
             return
         mapping = {Qt.Key.Key_Return: '\r', Qt.Key.Key_Enter: '\r', Qt.Key.Key_Backspace: '\x7f',
@@ -64,8 +114,7 @@ class TerminalView(QPlainTextEdit):
                    Qt.Key.Key_Delete: '\x1b[3~', Qt.Key.Key_PageUp: '\x1b[5~', Qt.Key.Key_PageDown: '\x1b[6~'}
         text = mapping.get(event.key(), event.text())
         if text:
-            self.input.emit(
-                ('\x1b' if event.modifiers() & Qt.KeyboardModifier.AltModifier else '') + text)
+            self.input.emit(('\x1b' if alt and not ctrl else '') + text)
 
     def insertFromMimeData(self, source):
         self.input.emit(source.text())
@@ -115,7 +164,7 @@ class TerminalPanel(QWidget):
             button.clicked.connect(lambda checked=False, fn=callback: fn())
             toolbar.addWidget(button)
         layout.addLayout(toolbar)
-        self.view = TerminalView()
+        self.view = TerminalView(self.root_provider)
         self.view.input.connect(self.send_input)
         self.view.resized.connect(self.resize_terminal)
         layout.addWidget(self.view)
@@ -221,13 +270,16 @@ class TerminalPanel(QWidget):
         if text != self.view.toPlainText():
             self.render_count += 1
             self.view.setPlainText(text)
+            self._apply_ansi_colors(len(history))
         block = self.view.document().findBlockByNumber(len(history) + self.screen.cursor.y)
-        cursor = QTextCursor(block)
-        row = self.screen.buffer[self.screen.cursor.y]
-        prefix = ''.join(row[x].data if x in row else ' ' for x in range(self.screen.cursor.x))
-        offset = len(prefix.encode('utf-16-le')) // 2
-        cursor.setPosition(block.position() + min(offset, block.length() - 1))
-        self.view.set_terminal_cursor(cursor if self.ready and not self.screen.cursor.hidden else None)
+        cursor = QTextCursor(block) if block.isValid() else self.view.textCursor()
+        if block.isValid():
+            row = self.screen.buffer[self.screen.cursor.y]
+            prefix = ''.join(row[x].data if x in row else ' ' for x in range(self.screen.cursor.x))
+            offset = len(prefix.encode('utf-16-le')) // 2
+            cursor.setPosition(block.position() + max(0, min(offset, block.length() - 1)))
+        self.view.set_terminal_cursor(
+            cursor if block.isValid() and self.ready and not self.screen.cursor.hidden else None)
         if selected:
             maximum = self.view.document().characterCount() - 1
             cursor.setPosition(min(anchor, maximum))
@@ -237,6 +289,46 @@ class TerminalPanel(QWidget):
             self.view.ensureCursorVisible()
         else:
             scrollbar.setValue(scroll)
+
+    def _apply_ansi_colors(self, history_lines):
+        light = self.view.palette().base().color().lightness() >= 128
+        selections = []
+        doc = self.view.document()
+        for row_idx in range(self.screen.lines):
+            row = self.screen.buffer.get(row_idx)
+            if not row:
+                continue
+            block = doc.findBlockByNumber(history_lines + row_idx)
+            if not block.isValid():
+                continue
+            col = 0
+            text_len = block.length() - 1
+            while col < self.screen.columns and col < text_len:
+                ch = row.get(col)
+                fg = ch.fg if ch else 'default'
+                bold = bool(ch.bold) if ch else False
+                color = resolve_ansi_color(fg, light=light)
+                if color is None and not bold:
+                    col += 1
+                    continue
+                start = col
+                while col < self.screen.columns and col < text_len:
+                    nxt = row.get(col)
+                    if (nxt.fg if nxt else 'default') != fg or (bool(nxt.bold) if nxt else False) != bold:
+                        break
+                    col += 1
+                sel = QTextEdit.ExtraSelection()
+                sel.cursor = QTextCursor(block)
+                sel.cursor.setPosition(block.position() + start)
+                sel.cursor.setPosition(block.position() + min(col, text_len), QTextCursor.MoveMode.KeepAnchor)
+                fmt = QTextCharFormat()
+                if color is not None:
+                    fmt.setForeground(color)
+                if bold:
+                    fmt.setFontWeight(700)
+                sel.format = fmt
+                selections.append(sel)
+        self.view.setExtraSelections(selections)
 
     def clear(self):
         self.screen.reset()

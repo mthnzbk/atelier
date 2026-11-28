@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import sys
 import sysconfig
+import time
 
 
 def modules(root, excluded, limit):
@@ -47,18 +48,28 @@ def index(root):
     excluded = {'build', 'dist', 'venv', 'node_modules', 'site-packages', 'test', 'tests'}
     source_root = root / 'src'
     source_layout = source_root.is_dir() and not (source_root / '__init__.py').is_file()
-    locations = [(source_root, 1500)] if source_layout else []
-    locations.append((root, 1500))
+    project_locations = [(source_root, 1500)] if source_layout else []
+    project_locations.append((root, 1500))
+    env_locations = []
     for key in ('stdlib', 'purelib', 'platlib'):
         if not (folder := sysconfig.get_path(key)):
             continue
         path = Path(folder)
-        if all(path != previous for previous, _ in locations):
-            locations.append((path, 2000))
+        if all(path != previous for previous, _ in [*project_locations, *env_locations]):
+            env_locations.append((path, 2000))
     rows = []
-    for location, limit in locations:
+    for location, limit in project_locations:
         skip = excluded | {'src'} if source_layout and location == root else excluded
         for path, module in modules(location, skip, limit):
+            for name, kind in exports(path):
+                rows.append((name, module, kind))
+                if len(rows) >= 60000:
+                    return rows
+    deadline = time.monotonic() + 6.0
+    for location, limit in env_locations:
+        for path, module in modules(location, excluded, limit):
+            if time.monotonic() >= deadline:
+                return rows
             for name, kind in exports(path):
                 rows.append((name, module, kind))
                 if len(rows) >= 60000:

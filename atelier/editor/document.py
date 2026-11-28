@@ -159,6 +159,7 @@ class Document(QWidget):
         editor.hover_requested.connect(lambda pos: self.window.hover(self, editor, pos))
         editor.breakpoint_toggled.connect(lambda line: self.window.toggle_breakpoint(self, line))
         editor.quick_fix_requested.connect(self.window.code_actions)
+        editor.zoom_requested.connect(self.window.adjust_font_size)
         editor.cursorPositionChanged.connect(lambda: self.cursor_changed(editor))
         editor.installEventFilter(self.window)
         self.editors.append(editor)
@@ -184,7 +185,6 @@ class Document(QWidget):
         if self.loading or (removed == 0 and added == 0):
             return
         self.edit_generation += 1
-        self.window.notes_panel.source_changed(self)
         if not self.large_file and (self.editor.document().characterCount() > 1_000_000 or self.editor.blockCount(
         ) > 20000 or self.editor.document().findBlock(position).length() > 20001):
             self.enter_large_mode()
@@ -237,6 +237,42 @@ class Document(QWidget):
         self.update_markdown_mode()
         self.window.update_position()
 
+    @staticmethod
+    def matching_bracket(editor):
+        doc = editor.document()
+        total = doc.characterCount()
+        if total <= 1:
+            return None
+        pos = editor.textCursor().position()
+        pairs = {'(': ')', '[': ']', '{': '}'}
+        reverse = {')': '(', ']': '[', '}': '{'}
+        probe = None
+        if pos < total - 1 and doc.characterAt(pos) in pairs:
+            probe = (pos, doc.characterAt(pos), 1)
+        elif pos > 0 and doc.characterAt(pos - 1) in reverse:
+            probe = (pos - 1, doc.characterAt(pos - 1), -1)
+        elif pos > 0 and doc.characterAt(pos - 1) in pairs:
+            probe = (pos - 1, doc.characterAt(pos - 1), 1)
+        elif pos < total - 1 and doc.characterAt(pos) in reverse:
+            probe = (pos, doc.characterAt(pos), -1)
+        if probe is None:
+            return None
+        start, ch, step = probe
+        target = pairs[ch] if step > 0 else reverse[ch]
+        depth = 0
+        limit = min(total - 1, start + 5000) if step > 0 else max(0, start - 5000)
+        index = start
+        while (index <= limit if step > 0 else index >= limit):
+            current = doc.characterAt(index)
+            if current == ch:
+                depth += 1
+            elif current == target:
+                depth -= 1
+                if depth == 0:
+                    return start, index
+            index += step
+        return None
+
     def paint_diagnostics(self):
         for editor in self.editors:
             if not editor.isVisible():
@@ -246,9 +282,20 @@ class Document(QWidget):
             current.cursor = editor.textCursor()
             current.cursor.clearSelection()
             current.format.setBackground(
-                QColor('#1c273a' if self.window.theme == 'Gece' else '#edf3ff'))
+                QColor('#1a2232' if self.window.theme == 'Gece' else '#eef4ff'))
             current.format.setProperty(QTextCharFormat.Property.FullWidthSelection, True)
             selections.append(current)
+            if not self.large_file:
+                pair = self.matching_bracket(editor)
+                if pair:
+                    match_bg = QColor('#2d4368' if self.window.theme == 'Gece' else '#cfe0ff')
+                    for pos in pair:
+                        bracket = QTextEdit.ExtraSelection()
+                        bracket.cursor = QTextCursor(editor.document())
+                        bracket.cursor.setPosition(pos)
+                        bracket.cursor.setPosition(pos + 1, QTextCursor.MoveMode.KeepAnchor)
+                        bracket.format.setBackground(match_bg)
+                        selections.append(bracket)
             editor.diagnostic_lines.clear()
             for diagnostic in self.diagnostics:
                 region = diagnostic['range']
@@ -271,15 +318,15 @@ class Document(QWidget):
                 selection.format.setToolTip(diagnostic['message'])
                 selections.append(selection)
             if editor.execution_line:
-                selection = QTextEdit.ExtraSelection()
-                selection.cursor = QTextCursor(
-                    editor.document().findBlockByNumber(
-                        editor.execution_line - 1))
-                selection.format.setBackground(
-                    QColor('#53431e' if self.window.theme == 'Gece' else '#ffecad'))
-                selection.format.setForeground(
-                    QColor('#fff4c2' if self.window.theme == 'Gece' else '#493400'))
-                selection.format.setProperty(QTextCharFormat.Property.FullWidthSelection, True)
-                selections.append(selection)
+                block = editor.document().findBlockByNumber(editor.execution_line - 1)
+                if block.isValid():
+                    selection = QTextEdit.ExtraSelection()
+                    selection.cursor = QTextCursor(block)
+                    selection.format.setBackground(
+                        QColor('#53431e' if self.window.theme == 'Gece' else '#ffecad'))
+                    selection.format.setForeground(
+                        QColor('#fff4c2' if self.window.theme == 'Gece' else '#493400'))
+                    selection.format.setProperty(QTextCharFormat.Property.FullWidthSelection, True)
+                    selections.append(selection)
             editor.setExtraSelections(selections)
             editor.gutter.update()

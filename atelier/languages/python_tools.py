@@ -1,7 +1,98 @@
-import ast,os,sys
+import ast
+import builtins
+import os
+import sys
 from pathlib import Path
-from pyflakes.checker import Checker
 from atelier.projects.scan import IGNORED
+
+_BUILTINS = frozenset(dir(builtins)) | {'__file__', '__name__', '__doc__', '__package__', '__spec__', '__annotations__'}
+
+
+def _undefined_names(tree, line=None):
+    """Find referenced names not bound in any enclosing scope (zero-dependency AST check)."""
+    missing = set()
+
+    def collect_scope_defs(nodes):
+        bound = set()
+        for node in nodes:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                bound.add(node.name)
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    bound.add((alias.asname or alias.name).split('.')[0])
+            elif isinstance(node, ast.ImportFrom):
+                for alias in node.names:
+                    if alias.name != '*':
+                        bound.add(alias.asname or alias.name)
+            elif isinstance(node, (ast.Global, ast.Nonlocal)):
+                bound.update(node.names)
+            elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.For, ast.AsyncFor, ast.With, ast.AsyncWith, ast.Try, ast.ExceptHandler, ast.If, ast.While, ast.Match)):
+                for child in ast.walk(node):
+                    if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+                        continue
+                    if isinstance(child, ast.Name) and isinstance(child.ctx, ast.Store):
+                        bound.add(child.id)
+                    elif isinstance(child, ast.ExceptHandler) and child.name:
+                        bound.add(child.name)
+        return bound
+
+    def walk_node(node, env):
+        if isinstance(node, ast.Module):
+            inner = env | collect_scope_defs(node.body)
+            for stmt in node.body:
+                walk_node(stmt, inner)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for dec in node.decorator_list:
+                walk_node(dec, env)
+            for default in (*node.args.defaults, *node.args.kw_defaults):
+                if default is not None:
+                    walk_node(default, env)
+            for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs,
+                        *(a for a in (node.args.vararg, node.args.kwarg) if a)):
+                if arg.annotation is not None:
+                    walk_node(arg.annotation, env)
+            if node.returns is not None:
+                walk_node(node.returns, env)
+            params = {arg.arg for arg in ast.walk(node.args) if isinstance(arg, ast.arg)}
+            inner = env | params | collect_scope_defs(node.body)
+            for stmt in node.body:
+                walk_node(stmt, inner)
+        elif isinstance(node, ast.ClassDef):
+            for dec in node.decorator_list:
+                walk_node(dec, env)
+            for base in node.bases:
+                walk_node(base, env)
+            for kw in node.keywords:
+                walk_node(kw.value, env)
+            inner = env | collect_scope_defs(node.body)
+            for stmt in node.body:
+                walk_node(stmt, inner)
+        elif isinstance(node, ast.Lambda):
+            params = {arg.arg for arg in ast.walk(node.args) if isinstance(arg, ast.arg)}
+            walk_node(node.body, env | params)
+        elif isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
+            inner = set(env)
+            for gen in node.generators:
+                walk_node(gen.iter, inner)
+                for target in ast.walk(gen.target):
+                    if isinstance(target, ast.Name) and isinstance(target.ctx, ast.Store):
+                        inner.add(target.id)
+                for cond in gen.ifs:
+                    walk_node(cond, inner)
+            if isinstance(node, ast.DictComp):
+                walk_node(node.key, inner)
+                walk_node(node.value, inner)
+            else:
+                walk_node(node.elt, inner)
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            if node.id not in env and (line is None or node.lineno == line + 1):
+                missing.add(node.id)
+        else:
+            for child in ast.iter_child_nodes(node):
+                walk_node(child, env)
+
+    walk_node(tree, set(_BUILTINS))
+    return missing
 
 COMMON={'Path':'from pathlib import Path','PurePath':'from pathlib import PurePath','datetime':'from datetime import datetime',
         'date':'from datetime import date','timedelta':'from datetime import timedelta','dataclass':'from dataclasses import dataclass',
@@ -19,9 +110,7 @@ COMMON.update({name: f'from typing import {name}' for name in (
 
 def missing_imports(root,source,name=None,line=None):
     tree=ast.parse(source)
-    missing={message.message_args[0] for message in Checker(tree).messages
-             if message.__class__.__name__=='UndefinedName'
-             and (line is None or message.lineno == line + 1)}
+    missing=_undefined_names(tree, line=line)
     if name is not None:
         missing.intersection_update({name})
     if not missing:
@@ -109,6 +198,10 @@ def import_edits(source, statement, *, parsed=None):
     for node in tree.body:
         if isinstance(node, type(requested)) and ast.dump(node, include_attributes=False) == ast.dump(requested, include_attributes=False):
             return []
+        if isinstance(requested, ast.Import) and isinstance(node, ast.Import):
+            aliases = {(alias.name, alias.asname) for alias in node.names}
+            if all((alias.name, alias.asname) in aliases for alias in requested.names):
+                return []
         if (isinstance(requested, ast.ImportFrom) and isinstance(node, ast.ImportFrom)
                 and node.module == requested.module and node.level == requested.level
                 and all(alias.name != '*' for alias in node.names)):

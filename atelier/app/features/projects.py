@@ -47,7 +47,6 @@ class ProjectsFeatures:
         self.runner.kill()
         self.runner.waitForFinished(1000)
         self.debugger.shutdown()
-        self.test_panel.shutdown()
         for process in list(self.processes):
             process.kill()
             process.waitForFinished(500)
@@ -68,6 +67,24 @@ class ProjectsFeatures:
         self.update_trust_ui()
         self.start_lsp()
         self.refresh_git()
+
+    def show_new_project_wizard(self):
+        from atelier.ui.new_project import NewProjectDialog
+        dialog = NewProjectDialog(self)
+        accepted = dialog.exec()
+        created_root = dialog.created_root
+        created_entry = dialog.created_entry
+        created_interpreter = dialog.created_interpreter
+        dialog.deleteLater()
+        if accepted and created_root and created_root.is_dir():
+            key = self.project_profiles.key(created_root)
+            self.settings.setValue(key + 'trust', 'trusted')
+            if created_interpreter and valid_python_path(created_interpreter):
+                self.settings.setValue(key + 'interpreter', created_interpreter)
+            self.settings.sync()
+            self.set_project(created_root)
+            if created_entry and created_entry.is_file():
+                self.open_path(created_entry)
 
     def show_recent_projects(self):
         from atelier.ui.recent_projects import RecentProjectsDialog
@@ -111,7 +128,6 @@ class ProjectsFeatures:
         if self.project_loaded:
             self.project_profiles.save(self.root, self.python_preference, self.run_args, self.test_args)
         self.root = root
-        self.notes_panel.set_project(root)
         trust = self.read_project_trust(root)
         self.project_trusted = trust is True
         if switching or not self.project_loaded:
@@ -188,11 +204,11 @@ class ProjectsFeatures:
         dialog.exec()
         dialog.deleteLater()
 
-    def manage_python(self, prepare=False):
+    def manage_python(self):
         if not self.require_project_trust():
             return
         from atelier.projects.environments import PythonEnvironmentDialog
-        dialog = PythonEnvironmentDialog(self, prepare=prepare)
+        dialog = PythonEnvironmentDialog(self)
         dialog.exec()
         dialog.deleteLater()
 
@@ -285,12 +301,9 @@ class ProjectsFeatures:
                 python.setText(path)
         self.button(row, 'Seç…', browse)
         run_args = QLineEdit(self.run_args)
-        test_args = QLineEdit(self.test_args)
-        test_args.setPlaceholderText('Ör. -k smoke --maxfail=1')
         layout.addRow('Proje', QLabel(str(self.root)))
         layout.addRow('Python', row)
         layout.addRow('Çalıştırma argümanları', run_args)
-        layout.addRow('pytest argümanları', test_args)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok |
                                    QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(dialog.accept)
@@ -302,13 +315,12 @@ class ProjectsFeatures:
                 return
             try:
                 shlex.split(run_args.text())
-                shlex.split(test_args.text())
             except ValueError as error:
                 self.message(str(error))
                 return
             if python.text().strip() != self.interpreter:
                 self.python_preference = valid_python_path(python.text().strip())
             self.resolve_python_environment()
-            self.run_args, self.test_args = run_args.text(), test_args.text()
+            self.run_args = run_args.text()
             self.project_profiles.save(self.root, self.python_preference, self.run_args, self.test_args)
             self.start_lsp()

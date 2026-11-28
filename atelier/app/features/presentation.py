@@ -1,10 +1,14 @@
-"""Main-window presentation actions."""
+"""Main-window presentation actions, simplified menus, toolbar, and theming."""
 import json
 from pathlib import Path
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QAction, QColor, QFont, QPalette
-from PySide6.QtWidgets import QApplication, QWidget, QVBoxLayout, QHBoxLayout, QSplitter, QTabWidget, QTreeView, QTreeWidget, QPlainTextEdit, QLineEdit, QPushButton, QLabel, QToolBar, QToolButton, QMenu, QListWidget, QCheckBox, QDialog, QDialogButtonBox, QAbstractItemView
-from atelier.ui.theme import stylesheet, PALETTES
+from PySide6.QtGui import QAction, QColor, QFont, QKeySequence, QPalette, QShortcut
+from PySide6.QtWidgets import (
+    QAbstractItemView, QApplication, QCheckBox, QDialog, QDialogButtonBox, QHBoxLayout,
+    QLabel, QLineEdit, QListWidget, QMenu, QPlainTextEdit, QPushButton, QSizePolicy,
+    QSplitter, QTabWidget, QToolBar, QToolButton, QTreeView, QTreeWidget, QVBoxLayout, QWidget,
+)
+from atelier.ui.theme import PALETTES, stylesheet, syntax_style
 from atelier.projects.tree_model import ProjectModel
 from atelier.ui.palette import CommandPalette
 from atelier.languages.validation import LANGUAGES as VALIDATED_LANGUAGES
@@ -63,9 +67,18 @@ class PresentationFeatures:
         explorer = QWidget()
         box = QVBoxLayout(explorer)
         box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(0)
         self.project_label = QLabel()
         self.project_label.setObjectName('eyebrow')
         box.addWidget(self.project_label)
+        filter_row = QWidget()
+        fl = QHBoxLayout(filter_row)
+        fl.setContentsMargins(6, 6, 6, 4)
+        self.tree_filter = QLineEdit(placeholderText='Dosya filtrele…')
+        self.tree_filter.setClearButtonEnabled(True)
+        self.tree_filter.textChanged.connect(self.filter_tree)
+        fl.addWidget(self.tree_filter)
+        box.addWidget(filter_row)
         self.fs = ProjectModel(self)
         self.tree = QTreeView()
         self.tree.setModel(self.fs)
@@ -81,6 +94,15 @@ class PresentationFeatures:
         box.addWidget(self.tree)
         self.sidebar.addTab(explorer, 'Dosyalar')
 
+    def filter_tree(self, text):
+        pattern = text.strip()
+        if pattern:
+            self.fs.setNameFilters([f'*{pattern}*'])
+            self.fs.setNameFilterDisables(False)
+        else:
+            self.fs.setNameFilters([])
+            self.fs.setNameFilterDisables(True)
+
     def build_search_tab(self):
         search = QWidget()
         sb = QVBoxLayout(search)
@@ -90,7 +112,7 @@ class PresentationFeatures:
         self.project_case = QCheckBox('Büyük/küçük harf duyarlı')
         self.project_regex = QCheckBox('Regex')
         self.project_whole = QCheckBox('Tam kelime')
-        self.project_globs = QLineEdit(placeholderText='Dosya filtresi: *.py, *.md')
+        self.project_globs = QLineEdit(placeholderText='Dosya filtresi: *.py, src/*.md')
         sb.addWidget(self.project_query)
         sb.addWidget(self.project_replace)
         sb.addWidget(self.project_case)
@@ -115,22 +137,32 @@ class PresentationFeatures:
         git_page = QWidget()
         git_layout = QVBoxLayout(git_page)
         git_layout.setContentsMargins(6, 6, 6, 6)
-        for entries in [[('Hazırla (+)', self.git_stage), ('Hazırlamayı kaldır', self.git_unstage)],
+        git_layout.setSpacing(4)
+        for entries in [[('Hazırla (+)', self.git_stage), ('Kaldır', self.git_unstage)],
                         [('Commit…', self.git_commit), ('Geçmiş', self.git_history)],
-                        [('Dallar…', self.git_branches), ('Yenile', self.refresh_git)],
-                        [('Pull…', lambda: self.git_remote('pull')), ('Push…', lambda: self.git_remote('push'))]]:
+                        [('Dallar…', self.git_branches), ('Yenile', self.refresh_git)]]:
             row = QHBoxLayout()
+            row.setSpacing(4)
             for label, callback in entries:
-                self.button(row, label, callback)
+                btn = QPushButton(label)
+                btn.setProperty('compactButton', True)
+                btn.clicked.connect(lambda checked=False, fn=callback: fn())
+                row.addWidget(btn)
             git_layout.addLayout(row)
-        git_layout.addWidget(QLabel('Seçili dosyayı hazırla / hazırlamadan çıkar'))
-        self.button(git_layout, 'Depo başlat (git init)', self.git_init)
-        self.button(git_layout, 'Çakışmaları çöz…', self.resolve_conflicts)
-        legend = QLabel(
-            'Gri: izlenmeyen · Sarı: hazırlanmamış\nYeşil: commit bekliyor · Kırmızı: çakışma')
+        remote_row = QHBoxLayout()
+        remote_row.setSpacing(4)
+        for label, callback in [('Pull…', lambda: self.git_remote('pull')),
+                                ('Push…', lambda: self.git_remote('push'))]:
+            btn = QPushButton(label)
+            btn.setProperty('compactButton', True)
+            btn.clicked.connect(lambda checked=False, fn=callback: fn())
+            remote_row.addWidget(btn)
+        git_layout.addLayout(remote_row)
+        legend = QLabel('Gri: yeni · Sarı: değişti · Yeşil: hazır · Kırmızı: çakışma')
         legend.setWordWrap(True)
+        legend.setStyleSheet('font-size: 11px;')
         git_layout.addWidget(legend)
-        git_layout.addWidget(self.git_list)
+        git_layout.addWidget(self.git_list, 1)
         self.sidebar.addTab(git_page, 'Git')
 
     def build_editor_area(self):
@@ -139,25 +171,37 @@ class PresentationFeatures:
         eb.setContentsMargins(0, 0, 0, 0)
         eb.setSpacing(0)
         self.find_bar = QWidget()
+        self.find_bar.setObjectName('findBar')
         fb = QHBoxLayout(self.find_bar)
-        fb.setContentsMargins(10, 6, 10, 6)
+        fb.setContentsMargins(8, 4, 8, 4)
+        fb.setSpacing(5)
         self.find_text = QLineEdit(placeholderText='Dosyada ara')
         self.replace_text = QLineEdit(placeholderText='Yeni metin')
         self.find_case = QCheckBox('Aa')
         self.find_regex = QCheckBox('.*')
         self.find_regex.setToolTip('Düzenli ifade')
         self.find_whole = QCheckBox('Kelime')
-        fb.addWidget(self.find_text)
-        fb.addWidget(self.replace_text)
+        self.find_count = QLabel('')
+        self.find_count.setObjectName('badge')
+        fb.addWidget(self.find_text, 2)
+        fb.addWidget(self.replace_text, 2)
         fb.addWidget(self.find_case)
         fb.addWidget(self.find_regex)
         fb.addWidget(self.find_whole)
+        fb.addWidget(self.find_count)
         self.find_text.returnPressed.connect(self.find_next)
-        self.button(fb, '↑', lambda: self.find_next(True))
-        self.button(fb, '↓', self.find_next)
-        self.button(fb, 'Değiştir', self.replace_one)
-        self.button(fb, 'Tümü', self.replace_all)
-        self.button(fb, '×', self.find_bar.hide)
+        self.find_text.textChanged.connect(lambda _: self.update_find_highlights())
+        self.find_case.toggled.connect(lambda _: self.update_find_highlights())
+        self.find_regex.toggled.connect(lambda _: self.update_find_highlights())
+        self.find_whole.toggled.connect(lambda _: self.update_find_highlights())
+        for label, cb in [('↑', lambda: self.find_next(True)), ('↓', self.find_next),
+                          ('Değiştir', self.replace_one), ('Tümü', self.replace_all),
+                          ('×', self.hide_find)]:
+            btn = self.button(fb, label, cb)
+            btn.setProperty('compactButton', True)
+        find_escape = QShortcut(QKeySequence('Esc'), self.find_bar)
+        find_escape.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        find_escape.activated.connect(self.hide_find)
         self.find_bar.hide()
         eb.addWidget(self.find_bar)
         self.tabs = QTabWidget()
@@ -181,14 +225,7 @@ class PresentationFeatures:
         from atelier.terminal.tabs import TerminalTabs
         self.terminal_tabs = TerminalTabs(self)
         self.bottom.addTab(self.terminal_tabs, 'Terminal')
-        from atelier.testing.panel import TestPanel
-        self.test_panel = TestPanel(self)
-        self.test_panel.navigate.connect(self.goto_test)
-        self.bottom.addTab(self.test_panel, 'Testler')
         self.build_navigation_tab()
-        from atelier.ui.project_notes import ProjectNotesPanel
-        self.notes_panel = ProjectNotesPanel(self)
-        self.bottom.addTab(self.notes_panel, 'Notlar')
 
     def build_output_tab(self):
         output_page = QWidget()
@@ -211,7 +248,8 @@ class PresentationFeatures:
     def build_debug_tab(self):
         debug_container = QWidget()
         debug_layout = QVBoxLayout(debug_container)
-        debug_layout.setContentsMargins(0, 0, 0, 0)
+        debug_layout.setContentsMargins(4, 4, 4, 4)
+        debug_layout.setSpacing(4)
         debug_page = QSplitter()
         self.stack_list = QListWidget()
         self.stack_list.itemClicked.connect(self.select_frame)
@@ -221,21 +259,53 @@ class PresentationFeatures:
         self.variables_tree.itemDoubleClicked.connect(self.edit_variable)
         debug_page.addWidget(self.stack_list)
         debug_page.addWidget(self.variables_tree)
+        right_tabs = QTabWidget()
+        watch_page = QWidget()
+        watch_layout = QVBoxLayout(watch_page)
+        watch_layout.setContentsMargins(2, 2, 2, 2)
+        watch_layout.setSpacing(4)
         self.watch_tree = QTreeWidget()
         self.watch_tree.setHeaderLabels(['İfade', 'Değer'])
         self.watch_tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.watch_tree.customContextMenuRequested.connect(lambda _: self.remove_watch())
-        debug_page.addWidget(self.watch_tree)
-        debug_layout.addWidget(debug_page)
-        watch_row = QHBoxLayout()
-        self.watch_input = QLineEdit(placeholderText='İzlenecek ifade (ör. len(items))')
+        watch_layout.addWidget(self.watch_tree, 1)
+        watch_input_row = QHBoxLayout()
+        watch_input_row.setSpacing(4)
+        self.watch_input = QLineEdit(placeholderText='İfade izle (ör. len(items))')
         self.watch_input.returnPressed.connect(self.add_watch)
-        watch_row.addWidget(self.watch_input, 1)
-        self.button(watch_row, 'İzle', self.add_watch)
-        self.button(watch_row, 'Kaldır', self.remove_watch)
-        self.button(watch_row, 'Koşullu kesme noktası…', self.edit_breakpoint_condition)
-        self.button(watch_row, 'Kesme noktaları…', self.show_breakpoints)
-        debug_layout.addLayout(watch_row)
+        watch_input_row.addWidget(self.watch_input, 1)
+        self.button(watch_input_row, 'İzle', self.add_watch).setProperty('compactButton', True)
+        self.button(watch_input_row, 'Kaldır', self.remove_watch).setProperty('compactButton', True)
+        watch_layout.addLayout(watch_input_row)
+        right_tabs.addTab(watch_page, 'İzleme')
+        console_box = QWidget()
+        console_layout = QVBoxLayout(console_box)
+        console_layout.setContentsMargins(2, 2, 2, 2)
+        console_layout.setSpacing(4)
+        self.debug_console_output = QPlainTextEdit(readOnly=True)
+        self.debug_console_output.setPlaceholderText('Duraklatılmışken Python ifadesi değerlendirin')
+        self.debug_console_input = QLineEdit(placeholderText='>>> İfade yazıp Enter’a basın')
+        self.debug_console_input.returnPressed.connect(self.eval_debug_console)
+        console_layout.addWidget(self.debug_console_output, 1)
+        console_layout.addWidget(self.debug_console_input)
+        right_tabs.addTab(console_box, 'Konsol')
+        debug_page.addWidget(right_tabs)
+        debug_page.setSizes([240, 420, 360])
+        debug_layout.addWidget(debug_page, 1)
+        controls = QHBoxLayout()
+        controls.setSpacing(6)
+        self.debug_just_my_code_check = QCheckBox('Yalnızca kendi kodum')
+        self.debug_just_my_code_check.setChecked(self.debug_just_my_code)
+        self.debug_just_my_code_check.toggled.connect(self.set_debug_just_my_code)
+        controls.addWidget(self.debug_just_my_code_check)
+        self.debug_raised_check = QCheckBox('Tüm istisnalarda dur')
+        self.debug_raised_check.setChecked(self.debug_catch_raised)
+        self.debug_raised_check.toggled.connect(self.set_debug_catch_raised)
+        controls.addWidget(self.debug_raised_check)
+        controls.addStretch()
+        self.button(controls, 'Koşullu nokta…', self.edit_breakpoint_condition).setProperty('compactButton', True)
+        self.button(controls, 'Kesme noktaları…', self.show_breakpoints).setProperty('compactButton', True)
+        debug_layout.addLayout(controls)
         self.bottom.addTab(debug_container, 'Debugger')
 
     def build_navigation_tab(self):
@@ -263,8 +333,11 @@ class PresentationFeatures:
         return button
 
     def build_actions(self):
-        menus = {name: self.menuBar().addMenu(name)
-                 for name in ['Dosya', 'Düzenle', 'Kod', 'Çalıştır', 'Görünüm']}
+        file_menu = self.menuBar().addMenu('Dosya')
+        edit_menu = self.menuBar().addMenu('Düzenle')
+        code_menu = self.menuBar().addMenu('Kod')
+        run_menu = self.menuBar().addMenu('Çalıştır')
+        view_menu = self.menuBar().addMenu('Görünüm')
         self.actions = {}
 
         def action(key, label, shortcut, callback, menu, checkable=False):
@@ -275,200 +348,188 @@ class PresentationFeatures:
             a.setCheckable(checkable)
             a.triggered.connect(lambda checked=False: callback(
                 checked) if checkable else callback())
-            menus[menu].addAction(a)
+            menu.addAction(a)
             self.actions[key] = a
             return a
-        action('new', 'Yeni dosya', 'Ctrl+N', self.new, 'Dosya')
-        action('open', 'Dosya aç…', 'Ctrl+O', self.open, 'Dosya')
-        action('open_encoding', 'Kodlamayla dosya aç…', '', self.open_with_encoding, 'Dosya')
-        action('quick_open', 'Hızlı dosya aç…', 'Ctrl+P', self.quick_open, 'Dosya')
-        action('recent_projects', 'Son projeler…', 'Ctrl+Alt+P', self.show_recent_projects, 'Dosya')
-        action('python_status', 'Python durumu…', '', self.show_python_status, 'Çalıştır')
-        action('reopen_tab', 'Kapatılan sekmeyi aç', 'Ctrl+Shift+T', self.reopen_closed_tab, 'Dosya')
-        action('recent_tab', 'Sonraki sekmeye geç', 'Ctrl+Tab', self.cycle_tabs, 'Görünüm')
-        action('recent_tab_reverse', 'Önceki sekmeye geç', 'Ctrl+Shift+Tab',
-               lambda: self.cycle_tabs(-1), 'Görünüm')
-        action('history', 'Dosya geçmişi…', '', self.show_file_history, 'Dosya')
-        action('profiles', 'Çalıştırma profilleri…', '', self.run_profiles_dialog, 'Çalıştır')
-        action('project_tasks', 'Proje komutları…', '', self.project_task_picker, 'Çalıştır')
-        action(
-            'project_config',
-            'Paylaşılabilir proje ayarları…',
-            '',
-            self.open_project_config,
-            'Dosya')
-        action('imports', 'Importları düzenle…', 'Ctrl+Alt+O',
-               lambda: self.python_refactor('imports'), 'Kod')
-        action('missing_import', 'Eksik import ekle…', '', self.add_missing_import, 'Kod')
-        action('extract_method', 'Seçimi fonksiyona çıkar…', '',
-               lambda: self.python_refactor('method'), 'Kod')
-        action('extract_variable', 'Seçimi değişkene çıkar…', '',
-               lambda: self.python_refactor('variable'), 'Kod')
-        action(
-            'signature',
-            'Parametre bilgisi',
-            'Ctrl+Shift+Space',
-            lambda: self.signature(
-                self.current,
-                self.editor) if self.current else None,
-            'Kod')
+
+        # --- Dosya ---
+        action('new_project', 'Yeni proje…', 'Ctrl+Shift+N', self.show_new_project_wizard, file_menu)
+        action('new', 'Yeni dosya', 'Ctrl+N', self.new, file_menu)
+        file_menu.addSeparator()
+        action('project', 'Proje klasörü aç…', 'Ctrl+Shift+O', self.choose_project, file_menu)
+        action('recent_projects', 'Son projeler…', 'Ctrl+Alt+P', self.show_recent_projects, file_menu)
+        action('open', 'Dosya aç…', 'Ctrl+O', self.open, file_menu)
+        action('quick_open', 'Hızlı dosya aç…', 'Ctrl+P', self.quick_open, file_menu)
+        action('reopen_tab', 'Kapatılan sekmeyi aç', 'Ctrl+Shift+T', self.reopen_closed_tab, file_menu)
+        file_menu.addSeparator()
+        action('save', 'Kaydet', 'Ctrl+S', self.save, file_menu)
+        action('save_as', 'Farklı kaydet…', 'Ctrl+Shift+S', lambda: self.save(True), file_menu)
+        action('save_all', 'Tümünü kaydet', 'Ctrl+Alt+S', self.save_all, file_menu)
+        action('close', 'Sekmeyi kapat', 'Ctrl+W', lambda: self.close_tab(self.tabs.currentIndex()), file_menu)
+        file_menu.addSeparator()
+        project_sub = file_menu.addMenu('Proje ve Oturum')
+        action('project_settings', 'Proje ayarları…', '', self.project_preferences, project_sub)
+        action('project_config', 'Paylaşılabilir proje ayarları (atelier.toml)…', '', self.open_project_config, project_sub)
+        action('project_trust', 'Proje güveni…', '', self.show_project_trust, project_sub)
+        action('git_init', 'Git deposu başlat…', '', self.git_init, project_sub)
+        project_sub.addSeparator()
+        action('open_encoding', 'Kodlamayla dosya aç…', '', self.open_with_encoding, project_sub)
+        action('recovery', 'Oturumu şimdi yedekle', '', lambda: self.checkpoint(force=True), project_sub)
+
+        # --- Düzenle ---
+        for key, label, shortcut, method in [
+            ('undo', 'Geri al', 'Ctrl+Z', 'undo'),
+            ('redo', 'Yinele', 'Ctrl+Y', 'redo'),
+        ]:
+            action(key, label, shortcut, lambda m=method: getattr(self.editor, m)() if self.editor else None, edit_menu)
+        edit_menu.addSeparator()
+        action('find', 'Bul / değiştir', 'Ctrl+F', self.show_find, edit_menu)
+        action('replace', 'Değiştir', 'Ctrl+H', self.show_find, edit_menu)
+        action('search', 'Projede ara', 'Ctrl+Shift+F', self.show_project_search, edit_menu)
+        action('goto_line', 'Satıra git…', 'Ctrl+G', self.goto_line, edit_menu)
+        edit_menu.addSeparator()
+        action('comment', 'Satır yorumunu aç/kapat', 'Ctrl+/',
+               lambda: self.editor.toggle_comment() if self.editor else None, edit_menu)
         action('select_next', 'Sonraki eşleşmeye imleç ekle', 'Ctrl+D',
-               lambda: self.editor.select_next_occurrence() if self.editor else None, 'Düzenle')
-        action('code_actions', 'Hızlı düzeltmeler…', 'Ctrl+.', self.code_actions, 'Kod')
-        action('compare', 'Yan yana Git karşılaştırması…', '', self.git_compare, 'Görünüm')
-        action('coverage', 'Test kapsamını göster / temizle', '', self.toggle_coverage, 'Çalıştır')
-        action('project', 'Proje klasörü aç…', 'Ctrl+Shift+O', self.choose_project, 'Dosya')
-        action('save', 'Kaydet', 'Ctrl+S', self.save, 'Dosya')
-        action('save_as', 'Farklı kaydet…', 'Ctrl+Shift+S', lambda: self.save(True), 'Dosya')
-        action('save_all', 'Tümünü kaydet', 'Ctrl+Alt+S', self.save_all, 'Dosya')
-        action(
-            'close',
-            'Sekmeyi kapat',
-            'Ctrl+W',
-            lambda: self.close_tab(
-                self.tabs.currentIndex()),
-            'Dosya')
-        for key, label, shortcut, method in [('undo', 'Geri al', 'Ctrl+Z', 'undo'), ('redo', 'Yinele', 'Ctrl+Y', 'redo'),
-                                             ('comment', 'Satır yorumunu aç/kapat', 'Ctrl+/', 'toggle_comment')]:
-            action(key, label, shortcut, lambda m=method: getattr(
-                self.editor, m)() if self.editor else None, 'Düzenle')
-        action('find', 'Bul / değiştir', 'Ctrl+F', self.show_find, 'Düzenle')
-        action('replace', 'Değiştir', 'Ctrl+H', self.show_find, 'Düzenle')
-        action('search', 'Projede ara', 'Ctrl+Shift+F', self.show_project_search, 'Düzenle')
-        action('complete', 'Kod tamamla', 'Ctrl+Space', self.complete, 'Kod')
-        action('definition', 'Tanıma git', 'F12', self.definition, 'Kod')
-        action('peek_definition', 'Tanıma yerinde bak', 'Alt+F12', self.peek_definition, 'Kod')
-        action('rename', 'Sembolü yeniden adlandır…', 'F2', self.rename_symbol, 'Kod')
-        action('format', 'Kodu biçimlendir', 'Shift+Alt+F', self.format_document, 'Kod')
-        action(
-            'format_save',
-            'Kaydederken Python biçimlendir',
-            '',
-            self.set_format_on_save,
-            'Kod',
-            True).setChecked(
-            self.format_on_save)
-        action('python', 'Python ortamını seç…', '', self.choose_python, 'Kod')
-        action('packages', 'Python ortamları ve paketler…', '', self.manage_python, 'Kod')
-        action('run', '▶  Dosyayı çalıştır', 'F5', self.run_file, 'Çalıştır')
-        action('args', 'Program argümanları…', '', self.choose_args, 'Çalıştır')
-        action('debug', '⬡  Debug başlat', 'Ctrl+F5', self.start_debug, 'Çalıştır')
-        action('continue', 'Devam et', 'F6', lambda: self.debugger.action('continue'), 'Çalıştır')
-        action('next', 'Satırı geç', 'F10', lambda: self.debugger.action('next'), 'Çalıştır')
-        action('step', 'İçine gir', 'F11', lambda: self.debugger.action('stepIn'), 'Çalıştır')
-        action(
-            'out',
-            'Dışına çık',
-            'Shift+F11',
-            lambda: self.debugger.action('stepOut'),
-            'Çalıştır')
-        action('pause', 'Duraklat', '', lambda: self.debugger.pause(), 'Çalıştır')
-        action('stop', '■  Durdur', 'Shift+F5', self.stop_execution, 'Çalıştır')
-        action(
-            'breakpoint',
-            'Kesme noktası aç/kapat',
-            'F9',
-            self.toggle_current_breakpoint,
-            'Çalıştır')
-        action('split', 'Editörü böl / birleştir', 'Ctrl+\\', self.toggle_split, 'Görünüm')
-        action(
-            'sidebar',
-            'Kenar panelini aç/kapat',
-            'Ctrl+B',
-            lambda: self.sidebar.setVisible(
-                not self.sidebar.isVisible()),
-            'Görünüm')
-        action(
-            'bottom',
-            'Alt paneli aç/kapat',
-            'Ctrl+J',
-            lambda: self.bottom.setVisible(
-                not self.bottom.isVisible()),
-            'Görünüm')
-        action('settings', 'Ayarlar…', '', self.preferences, 'Görünüm')
-        action('git', 'Git değişikliklerini yenile', '', self.refresh_git, 'Görünüm')
-        action('git_init', 'Git deposu başlat…', '', self.git_init, 'Dosya')
-        action('refs', 'Sembolün kullanıldığı yerleri bul', 'Shift+F12', self.references, 'Kod')
-        action('symbols', 'Dosyadaki fonksiyon ve sınıflar…',
-               'Ctrl+Shift+M', self.document_symbols, 'Kod')
-        action('project_symbols', 'Projede sembol ara…', 'Ctrl+T', self.project_symbols, 'Kod')
-        action('project_notes', 'Proje notlarını göster', '', self.show_project_notes, 'Görünüm')
-        action('merge_conflicts', 'Git çakışmalarını çöz…', '', self.resolve_conflicts, 'Kod')
-        action('breakpoints', 'Kesme noktalarını yönet…', '', self.show_breakpoints, 'Çalıştır')
-        action('back', 'Önceki kod konumu', 'Alt+Left', lambda: self.navigate_history(-1), 'Kod')
-        action(
-            'forward',
-            'Sonraki kod konumu',
-            'Alt+Right',
-            lambda: self.navigate_history(1),
-            'Kod')
-        action('project_settings', 'Proje ayarları…', '', self.project_preferences, 'Dosya')
-        action(
-            'stage_lines',
-            'Seçili satırları Git için hazırla…',
-            '',
-            self.stage_selected_lines,
-            'Kod')
-        action('update', 'Güncelleme paketini uygula…', '', self.install_update, 'Dosya')
-        action('palette', 'Komut paleti…', 'Ctrl+Shift+P', self.command_palette, 'Görünüm')
-        action('tests', 'Test panelini aç', 'Ctrl+Alt+T', self.show_tests, 'Çalıştır')
-        action(
-            'condition',
-            'Koşullu kesme noktası…',
-            'Shift+F9',
-            self.edit_breakpoint_condition,
-            'Çalıştır')
-        action(
-            'recovery',
-            'Oturumu şimdi yedekle',
-            '',
-            lambda: self.checkpoint(
-                force=True),
-            'Dosya')
-        action('terminal', 'Terminali aç', 'Ctrl+`', self.show_terminal, 'Görünüm')
-        action('new_terminal', 'Yeni terminal sekmesi', '', self.new_terminal, 'Görünüm')
-        action('project_trust', 'Proje güveni…', '', self.show_project_trust, 'Dosya')
-        action('fold', 'Bloğu katla/aç', 'Ctrl+Shift+[', self.toggle_fold, 'Görünüm')
-        action('unfold', 'Tüm blokları aç', 'Ctrl+Shift+]', self.unfold_all, 'Görünüm')
-        action('minimap', 'Minimap göster/gizle', '', self.toggle_minimap, 'Görünüm')
+               lambda: self.editor.select_next_occurrence() if self.editor else None, edit_menu)
+        lines_sub = edit_menu.addMenu('Satır İşlemleri')
+        action('move_up', 'Satırı yukarı taşı', 'Alt+Up',
+               lambda: self.editor.move_lines(-1) if self.editor else None, lines_sub)
+        action('move_down', 'Satırı aşağı taşı', 'Alt+Down',
+               lambda: self.editor.move_lines(1) if self.editor else None, lines_sub)
+        action('duplicate_line', 'Satırı çoğalt', 'Ctrl+Shift+D',
+               lambda: self.editor.duplicate_lines() if self.editor else None, lines_sub)
+        action('delete_line', 'Satırı sil', 'Ctrl+Shift+K',
+               lambda: self.editor.delete_lines() if self.editor else None, lines_sub)
+
+        # --- Kod ---
+        action('complete', 'Kod tamamla', 'Ctrl+Space', self.complete, code_menu)
+        action('code_actions', 'Hızlı düzeltmeler…', 'Ctrl+.', self.code_actions, code_menu)
+        action('signature', 'Parametre bilgisi', 'Ctrl+Shift+Space',
+               lambda: self.signature(self.current, self.editor) if self.current else None, code_menu)
+        action('format', 'Kodu biçimlendir', 'Shift+Alt+F', self.format_document, code_menu)
+        code_menu.addSeparator()
+        nav_sub = code_menu.addMenu('Gezinme')
+        action('definition', 'Tanıma git', 'F12', self.definition, nav_sub)
+        action('peek_definition', 'Tanıma yerinde bak', 'Alt+F12', self.peek_definition, nav_sub)
+        action('refs', 'Kullanıldığı yerleri bul', 'Shift+F12', self.references, nav_sub)
+        action('symbols', 'Dosyadaki fonksiyon ve sınıflar…', 'Ctrl+Shift+M', self.document_symbols, nav_sub)
+        action('project_symbols', 'Projede sembol ara…', 'Ctrl+T', self.project_symbols, nav_sub)
+        nav_sub.addSeparator()
+        action('back', 'Önceki kod konumu', 'Alt+Left', lambda: self.navigate_history(-1), nav_sub)
+        action('forward', 'Sonraki kod konumu', 'Alt+Right', lambda: self.navigate_history(1), nav_sub)
+        refactor_sub = code_menu.addMenu('Refactor ve Import')
+        action('rename', 'Sembolü yeniden adlandır…', 'F2', self.rename_symbol, refactor_sub)
+        action('extract_variable', 'Seçimi değişkene çıkar…', '', lambda: self.python_refactor('variable'), refactor_sub)
+        action('extract_method', 'Seçimi fonksiyona çıkar…', '', lambda: self.python_refactor('method'), refactor_sub)
+        refactor_sub.addSeparator()
+        action('imports', 'Importları düzenle…', 'Ctrl+Alt+O', lambda: self.python_refactor('imports'), refactor_sub)
+        action('missing_import', 'Eksik import ekle…', '', self.add_missing_import, refactor_sub)
+        action('format_save', 'Kaydederken Python biçimlendir', '',
+               self.set_format_on_save, refactor_sub, True).setChecked(self.format_on_save)
+        lint_sub = code_menu.addMenu('Denetim')
+        action('ruff_check', 'Ruff ile denetle', '', lambda: self.run_python_linter('ruff'), lint_sub)
+        action('ty_check', 'ty ile tür denetimi yap', '', lambda: self.run_python_linter('ty'), lint_sub)
+        code_menu.addSeparator()
+        action('python', 'Python ortamını seç / oluştur…', '', self.choose_python, code_menu)
+
+        # --- Çalıştır ---
+        action('run', 'Dosyayı çalıştır', 'F5', self.run_file, run_menu)
+        action('debug', 'Debug başlat', 'Ctrl+F5', self.start_debug, run_menu)
+        action('stop', 'Durdur', 'Shift+F5', self.stop_execution, run_menu)
+        run_menu.addSeparator()
+        debug_sub = run_menu.addMenu('Hata Ayıklama')
+        action('continue', 'Devam et', 'F6', lambda: self.debugger.action('continue'), debug_sub)
+        action('next', 'Satırı geç', 'F10', lambda: self.debugger.action('next'), debug_sub)
+        action('step', 'İçine gir', 'F11', lambda: self.debugger.action('stepIn'), debug_sub)
+        action('out', 'Dışına çık', 'Shift+F11', lambda: self.debugger.action('stepOut'), debug_sub)
+        action('pause', 'Duraklat', '', lambda: self.debugger.pause(), debug_sub)
+        debug_sub.addSeparator()
+        action('breakpoint', 'Kesme noktası aç/kapat', 'F9', self.toggle_current_breakpoint, debug_sub)
+        action('condition', 'Koşullu kesme noktası…', 'Shift+F9', self.edit_breakpoint_condition, debug_sub)
+        action('breakpoints', 'Kesme noktalarını yönet…', '', self.show_breakpoints, debug_sub)
+        run_menu.addSeparator()
+        action('profiles', 'Çalıştırma profilleri…', '', self.run_profiles_dialog, run_menu)
+        action('project_tasks', 'Proje komutları…', '', self.project_task_picker, run_menu)
+        action('args', 'Program argümanları…', '', self.choose_args, run_menu)
+        action('python_status', 'Python durumu…', '', self.show_python_status, run_menu)
+
+        # --- Görünüm ---
+        action('palette', 'Komut paleti…', 'Ctrl+Shift+P', self.command_palette, view_menu)
+        action('settings', 'Ayarlar…', 'Ctrl+,', self.preferences, view_menu)
+        view_menu.addSeparator()
+        panels_sub = view_menu.addMenu('Paneller')
+        action('sidebar', 'Kenar panelini aç/kapat', 'Ctrl+B',
+               lambda: self.sidebar.setVisible(not self.sidebar.isVisible()), panels_sub)
+        action('bottom', 'Alt paneli aç/kapat', 'Ctrl+J',
+               lambda: self.bottom.setVisible(not self.bottom.isVisible()), panels_sub)
+        action('terminal', 'Terminali aç', 'Ctrl+`', self.show_terminal, panels_sub)
+        action('new_terminal', 'Yeni terminal sekmesi', '', self.new_terminal, panels_sub)
+        action('git', 'Git değişikliklerini yenile', '', self.refresh_git, panels_sub)
+        editor_sub = view_menu.addMenu('Editör Görünümü')
+        action('split', 'Editörü böl / birleştir', 'Ctrl+\\', self.toggle_split, editor_sub)
+        action('word_wrap', 'Sözcük kaydırma', 'Alt+Z', self.toggle_word_wrap, editor_sub, True).setChecked(self.word_wrap)
+        action('minimap', 'Minimap göster/gizle', '', self.toggle_minimap, editor_sub)
+        editor_sub.addSeparator()
+        action('fold', 'Bloğu katla/aç', 'Ctrl+Shift+[', self.toggle_fold, editor_sub)
+        action('unfold', 'Tüm blokları aç', 'Ctrl+Shift+]', self.unfold_all, editor_sub)
+        editor_sub.addSeparator()
+        action('zoom_in', 'Yazı tipini büyüt', 'Ctrl+=', lambda: self.adjust_font_size(1), editor_sub)
+        action('zoom_out', 'Yazı tipini küçült', 'Ctrl+-', lambda: self.adjust_font_size(-1), editor_sub)
+        action('zoom_reset', 'Yazı tipi boyutunu sıfırla', 'Ctrl+0', self.reset_font_size, editor_sub)
+        tabs_sub = view_menu.addMenu('Sekmeler')
+        action('recent_tab', 'Sonraki sekmeye geç', 'Ctrl+Tab', self.cycle_tabs, tabs_sub)
+        action('recent_tab_reverse', 'Önceki sekmeye geç', 'Ctrl+Shift+Tab', lambda: self.cycle_tabs(-1), tabs_sub)
+
+        # --- Redesigned Toolbar ---
         toolbar = QToolBar('Araçlar')
         toolbar.setObjectName('mainToolbar')
         toolbar.setMovable(False)
-        toolbar.setIconSize(QSize(17, 17))
+        toolbar.setIconSize(QSize(16, 16))
         toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.addToolBar(toolbar)
-        short_names = {'project': 'Proje', 'open': 'Aç', 'save': 'Kaydet', 'split': 'Böl',
-                       'run': 'Çalıştır', 'debug': 'Debug',
-                       'continue': 'Devam', 'next': 'Adım', 'stop': 'Durdur'}
+        short_names = {
+            'new_project': 'Yeni Proje', 'project': 'Proje', 'open': 'Aç', 'save': 'Kaydet',
+            'quick_open': 'Hızlı Aç', 'split': 'Böl', 'terminal': 'Terminal',
+            'run': 'Çalıştır', 'debug': 'Debug',
+            'continue': 'Devam', 'next': 'Adım', 'step': 'İçine', 'out': 'Dışına', 'stop': 'Durdur',
+        }
 
-        def toolbar_action(key, compact=False):
+        def toolbar_action(key, compact=False, primary=False):
             original = self.actions[key]
             item = QAction(short_names[key], self)
             item.setIcon(original.icon())
-            item.setToolTip(original.text() + (' (' + original.shortcut().toString() +
-                            ')' if not original.shortcut().isEmpty() else ''))
+            shortcut_text = original.shortcut().toString()
+            item.setToolTip(original.text() + (f' ({shortcut_text})' if shortcut_text else ''))
             item.triggered.connect(original.trigger)
-            original.changed.connect(
-                lambda item=item,
-                original=original: item.setIcon(
-                    original.icon()))
+            original.changed.connect(lambda item=item, original=original: item.setIcon(original.icon()))
             toolbar.addAction(item)
+            widget = toolbar.widgetForAction(item)
             if compact:
-                toolbar.widgetForAction(item).setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+                widget.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+            if primary:
+                widget.setProperty('primaryAction', True)
             return item
-        for key in ['project', 'open', 'save', 'split']:
-            toolbar_action(key, compact=True)
+
+        toolbar_action('new_project', primary=True)
+        toolbar_action('project', compact=True)
+        toolbar_action('open', compact=True)
+        toolbar_action('save', compact=True)
+        toolbar.addSeparator()
+        toolbar_action('quick_open', compact=True)
+        toolbar_action('split', compact=True)
+        toolbar_action('terminal', compact=True)
         spacer = QWidget()
         spacer.setStyleSheet('background: transparent;')
-        from PySide6.QtWidgets import QSizePolicy
         spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         toolbar.addWidget(spacer)
         from atelier.ui.profile_selector import ProfileSelector
         self.profile_selector = ProfileSelector(self)
         toolbar.addWidget(self.profile_selector)
-        toolbar_action('run')
+        toolbar.addSeparator()
+        toolbar_action('run', primary=True)
         toolbar_action('debug')
-        self.debug_toolbar_actions = [toolbar_action(key, compact=True) for key in ('continue', 'next')]
+        self.debug_toolbar_actions = [toolbar_action(key, compact=True) for key in ('continue', 'next', 'step', 'out')]
         for item in self.debug_toolbar_actions:
             item.setVisible(False)
         toolbar_action('stop', compact=True)
@@ -482,6 +543,37 @@ class PresentationFeatures:
         except (ValueError, TypeError):
             pass
 
+    def adjust_font_size(self, delta):
+        new_size = max(9, min(28, self.font_size + delta))
+        if new_size == self.font_size:
+            return
+        self.font_size = new_size
+        font = QFont(self.font_family, self.font_size)
+        for doc in self.documents:
+            for editor in doc.editors:
+                editor.setFont(font)
+                self.set_editor_indentation(editor)
+                editor.update_gutter_margin()
+        if not hasattr(self, '_font_save_timer'):
+            from PySide6.QtCore import QTimer
+            self._font_save_timer = QTimer(self, singleShot=True, interval=300)
+            self._font_save_timer.timeout.connect(lambda: self.settings.setValue('font_size', self.font_size))
+        self._font_save_timer.start()
+        self.statusBar().showMessage(f'Yazı tipi boyutu: {self.font_size} pt', 2000)
+
+    def reset_font_size(self):
+        self.adjust_font_size(12 - self.font_size)
+
+    def toggle_word_wrap(self, enabled=None):
+        self.word_wrap = (not self.word_wrap) if enabled is None else bool(enabled)
+        self.settings.setValue('word_wrap', self.word_wrap)
+        if 'word_wrap' in self.actions:
+            self.actions['word_wrap'].setChecked(self.word_wrap)
+        mode = QPlainTextEdit.LineWrapMode.WidgetWidth if self.word_wrap else QPlainTextEdit.LineWrapMode.NoWrap
+        for doc in self.documents:
+            for editor in doc.editors:
+                editor.setLineWrapMode(mode)
+
     def set_editor_indentation(self, editor):
         language = getattr(editor, 'language', 'python')
         editor.indent_width = 2 if language in (
@@ -493,36 +585,43 @@ class PresentationFeatures:
         editor.show_active_guide = self.active_guide
         editor.minimap_enabled = self.minimap_visible and not getattr(editor, 'large_file', False)
         editor.minimap.setVisible(editor.minimap_enabled)
-        family = self.font_family.replace('"', '').replace(';', '')
-        editor.setStyleSheet(
-            f'QPlainTextEdit {{ font-family: "{family}"; font-size: {self.font_size}pt; }}')
+        editor.setLineWrapMode(
+            QPlainTextEdit.LineWrapMode.WidgetWidth if self.word_wrap else QPlainTextEdit.LineWrapMode.NoWrap)
         editor.setFont(QFont(self.font_family, self.font_size))
         self.set_editor_indentation(editor)
-        from pygments.styles import get_style_by_name
-        editor.highlighter.style = get_style_by_name(
-            'monokai' if self.theme == 'Gece' else 'friendly')
-        editor.highlighter.rehighlight()
+        target_style = syntax_style(self.theme)
+        if editor.highlighter.style is not target_style:
+            editor.highlighter.style = target_style
+            editor.highlighter.rehighlight()
         editor.update_gutter_margin()
 
     def apply_theme(self):
         colors = PALETTES[self.theme]
         palette = QPalette()
-        for role, key in [(QPalette.ColorRole.Window, 'bg'), (QPalette.ColorRole.WindowText, 'text'), (QPalette.ColorRole.Base, 'editor'),
-                          (QPalette.ColorRole.AlternateBase, 'panel'), (QPalette.ColorRole.Text,
-                                                                        'text'), (QPalette.ColorRole.Button, 'panel'),
-                          (QPalette.ColorRole.ButtonText, 'text'), (QPalette.ColorRole.Highlight,
-                                                                    'selection'), (QPalette.ColorRole.HighlightedText, 'text'),
-                          (QPalette.ColorRole.ToolTipBase, 'panel'), (QPalette.ColorRole.ToolTipText, 'text'), (QPalette.ColorRole.PlaceholderText, 'muted'), (QPalette.ColorRole.Link, 'accent')]:
+        for role, key in [
+            (QPalette.ColorRole.Window, 'bg'),
+            (QPalette.ColorRole.WindowText, 'text'),
+            (QPalette.ColorRole.Base, 'editor'),
+            (QPalette.ColorRole.AlternateBase, 'panel'),
+            (QPalette.ColorRole.Text, 'text'),
+            (QPalette.ColorRole.Button, 'surface'),
+            (QPalette.ColorRole.ButtonText, 'text'),
+            (QPalette.ColorRole.Highlight, 'selection'),
+            (QPalette.ColorRole.HighlightedText, 'text'),
+            (QPalette.ColorRole.ToolTipBase, 'panel'),
+            (QPalette.ColorRole.ToolTipText, 'text'),
+            (QPalette.ColorRole.PlaceholderText, 'muted'),
+            (QPalette.ColorRole.Link, 'accent'),
+        ]:
             palette.setColor(role, QColor(colors[key]))
-        for role in (QPalette.ColorRole.Text, QPalette.ColorRole.ButtonText,
-                     QPalette.ColorRole.WindowText):
+        for role in (QPalette.ColorRole.Text, QPalette.ColorRole.ButtonText, QPalette.ColorRole.WindowText):
             palette.setColor(QPalette.ColorGroup.Disabled, role, QColor(colors['muted']))
         palette.setColor(QPalette.ColorRole.Mid, QColor(colors['border']))
         QApplication.instance().setPalette(palette)
         QApplication.instance().setStyleSheet(stylesheet(self.theme))
-        color = '#4969d9' if self.theme == 'Açık' else '#9cb5e8'
-        for key, action in self.actions.items():
-            action.setIcon(icon(key, color))
+        color = '#3558d6' if self.theme == 'Açık' else '#7aa2f7'
+        for key, act in self.actions.items():
+            act.setIcon(icon(key, color))
         for button in self.findChildren(QPushButton):
             if button.property('materialButton'):
                 button.setIcon(for_text(button.text(), color))
@@ -535,7 +634,9 @@ class PresentationFeatures:
 
     def preferences(self):
         from atelier.ui.settings import SettingsDialog
-        SettingsDialog(self).exec()
+        dialog = SettingsDialog(self)
+        dialog.exec()
+        dialog.deleteLater()
 
     def update_position(self):
         self.format_button.setEnabled(self.current is not None)
@@ -566,10 +667,10 @@ class PresentationFeatures:
         menu.addAction('Kodlamayla kaydet…', self.save_with_encoding)
         endings = menu.addMenu('Satır sonu')
         for name in NEWLINES:
-            action = endings.addAction(name)
-            action.setCheckable(True)
-            action.setChecked(name == doc.text_format.newline_label)
-            action.triggered.connect(lambda checked=False, label=name: self.set_document_newline(label))
+            act = endings.addAction(name)
+            act.setCheckable(True)
+            act.setChecked(name == doc.text_format.newline_label)
+            act.triggered.connect(lambda checked=False, label=name: self.set_document_newline(label))
 
     def show_text(self, title, text):
         dialog = QDialog(self)
@@ -578,23 +679,41 @@ class PresentationFeatures:
         layout = QVBoxLayout(dialog)
         view = QPlainTextEdit(readOnly=True)
         view.setPlainText(text)
-        view.setStyleSheet('font-family:Consolas; font-size:11pt;')
-        layout.addWidget(view)
+        family = self.font_family.replace('"', '').replace(';', '')
+        view.setStyleSheet(f'font-family:"{family}"; font-size:{max(10, self.font_size - 1)}pt;')
+        if title.startswith('Git geçmişi'):
+            import re
+            split = QSplitter(Qt.Orientation.Vertical)
+            split.addWidget(view)
+            commit_diff = QPlainTextEdit(readOnly=True)
+            commit_diff.setPlaceholderText('Farkını görmek için yukarıda bir commit satırına tıklayın…')
+            commit_diff.setStyleSheet(f'font-family:"{family}"; font-size:{max(10, self.font_size - 1)}pt;')
+            split.addWidget(commit_diff)
+            split.setSizes([280, 320])
+            layout.addWidget(split, 1)
+
+            def inspect_commit():
+                line = view.textCursor().block().text()
+                match = re.search(r'\b([0-9a-f]{7,40})\b', line)
+                if match:
+                    self.git_command(
+                        ['show', '--stat', '--patch', '--no-color', match[1]],
+                        lambda code, out: commit_diff.setPlainText(out if code == 0 else out),
+                        passive=True,
+                    )
+            view.cursorPositionChanged.connect(inspect_commit)
+        else:
+            layout.addWidget(view)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
         dialog.exec()
+        dialog.deleteLater()
 
     def command_palette(self):
-        CommandPalette(self).exec()
-
-    def show_tests(self):
-        self.bottom.show()
-        self.bottom.setCurrentWidget(self.test_panel)
-
-    def show_project_notes(self):
-        self.bottom.show()
-        self.bottom.setCurrentWidget(self.notes_panel)
+        dialog = CommandPalette(self)
+        dialog.exec()
+        dialog.deleteLater()
 
     def goto_test(self, path, line):
         self.remember_location()

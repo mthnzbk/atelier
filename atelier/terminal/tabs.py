@@ -47,8 +47,12 @@ class TerminalTabs(QStackedWidget):
         if not self.window.project_trusted:
             return
         root = self.window.root
+        if root not in self.pages:
+            self.show_project()
+            return self.active
         tabs = self.pages[root]
         session = TerminalPanel(lambda: root, lambda: self.window.interpreter)
+        session.view.navigate.connect(self.window.goto_test)
         existing = {tabs.tabText(index) for index in range(tabs.count())}
         number = 1
         while f'Terminal {number}' in existing:

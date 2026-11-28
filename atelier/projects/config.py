@@ -58,7 +58,7 @@ def relative_path(value, name):
 
 def command_settings(section, name, profile=False):
     section = table(section, name)
-    allowed = {'cwd', 'args', 'env', 'file' if profile else 'label'}
+    allowed = {'cwd', 'args', 'env', 'file', 'env_file'} if profile else {'cwd', 'args', 'env', 'label'}
     if unknown := section.keys() - allowed:
         raise ConfigError(f'{name}.{sorted(unknown)[0]}', 'desteklenen bir ayar değil.')
     args = section.get('args', [])
@@ -81,12 +81,17 @@ def command_settings(section, name, profile=False):
     if profile:
         if 'file' in section:
             result['file'] = relative_path(section['file'], f'{name}.file')
+        if 'env_file' in section:
+            result['env_file'] = relative_path(section['env_file'], f'{name}.env_file')
     else:
         result['label'] = string(section.get('label', name.split('.', 1)[1]), f'{name}.label')
     return result
 
 
 def validate_project_config(data):
+    allowed_top = {'save', 'tasks', 'profiles', 'default_profile'}
+    if unknown := data.keys() - allowed_top:
+        raise ConfigError(sorted(unknown)[0], 'desteklenen bir üst düzey ayar değil.')
     save = dict(table(data.get('save', {}), 'save'))
     for name, value in save.items():
         if name not in (*SAVE_ACTIONS, 'sort_imports') or type(value) is not bool:
@@ -106,9 +111,14 @@ def validate_project_config(data):
 
 
 def load_project_config(root):
+    path = root / FILENAME
     try:
+        if path.is_symlink():
+            raise ValueError(f'{FILENAME} bir sembolik bağlantı olamaz.')
         try:
-            with (root / FILENAME).open('rb') as handle:
+            if path.stat().st_size > 1_000_000:
+                raise ValueError(f'{FILENAME} çok büyük.')
+            with path.open('rb') as handle:
                 data = tomllib.load(handle)
         except FileNotFoundError:
             data = {}

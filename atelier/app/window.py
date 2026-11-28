@@ -14,7 +14,6 @@ from atelier.runtime.paths import asset_path
 from atelier.projects.settings import ProjectSettings
 from atelier.projects.recent import RecentProjects
 from atelier.version import APP_VERSION
-from atelier.storage.history import FileHistory
 from atelier.editor.document import Document
 
 
@@ -56,6 +55,9 @@ class Window(PresentationFeatures, LanguageFeatures, FilesFeatures, ProjectsFeat
         self.format_on_save = self.settings.value('format_on_save', False, type=bool)
         self.format_web_on_save = False
         self.save_imports = self.save_trim = self.save_final_newline = False
+        self.word_wrap = self.settings.value('word_wrap', False, type=bool)
+        self.debug_just_my_code = self.settings.value('debug_just_my_code', True, type=bool)
+        self.debug_catch_raised = self.settings.value('debug_catch_raised', False, type=bool)
         self.tab_width = int(self.settings.value('tab_width', 4))
         self.completion_delay = int(self.settings.value('completion_delay', 160))
         self.auto_complete = self.settings.value('auto_complete', True, type=bool)
@@ -63,15 +65,12 @@ class Window(PresentationFeatures, LanguageFeatures, FilesFeatures, ProjectsFeat
         self.git_enabled = self.settings.value('git_enabled', True, type=bool)
         self.git_executable = self.settings.value('git_executable', '')
         self.git_interval = int(self.settings.value('git_interval', 5))
-        self.coverage_enabled = self.settings.value('coverage_enabled', False, type=bool)
         self.refresh_idle_terminal = self.settings.value('refresh_idle_terminal', True, type=bool)
-        self.coverage_data = {}
         self.minimap_visible = self.settings.value('minimap', True, type=bool)
         self.restore_enabled = self.settings.value('restore_session', True, type=bool)
         self.autorecovery_enabled = self.settings.value('autorecovery', True, type=bool)
         self.session_store = SessionStore(self.settings)
         self.closed_breakpoints = {}
-        self.file_history = FileHistory(self.session_store.path.parent)
         self.restoring = True
         self.watch_expressions = []
         self.documents = []
@@ -93,8 +92,6 @@ class Window(PresentationFeatures, LanguageFeatures, FilesFeatures, ProjectsFeat
         self.closing = False
         self.definition_preview = None
         self.definition_preview_generation = 0
-        self.update_worker = None
-        self.pending_update = None
         self.run_args = ''
         self.test_args = ''
         self.navigation_history = []
@@ -108,6 +105,7 @@ class Window(PresentationFeatures, LanguageFeatures, FilesFeatures, ProjectsFeat
             QApplication.instance().setWindowIcon(self.windowIcon())
         self.resize(1440, 940)
         self.setMinimumSize(900, 620)
+        self.setAcceptDrops(True)
         self.build_ui()
         self.build_actions()
         self.runner = QProcess(self)
@@ -178,6 +176,27 @@ class Window(PresentationFeatures, LanguageFeatures, FilesFeatures, ProjectsFeat
             worker.deleteLater()
         worker.finished.connect(finished)
 
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls():
+            if any(url.isLocalFile() for url in event.mimeData().urls()):
+                event.acceptProposedAction()
+                return
+        super().dragEnterEvent(event)
+
+    def dropEvent(self, event):
+        if event.mimeData().hasUrls():
+            for url in event.mimeData().urls():
+                if url.isLocalFile():
+                    target = Path(url.toLocalFile())
+                    if target.is_file():
+                        self.open_path(target)
+                    elif target.is_dir():
+                        self.set_project(target)
+                        break
+            event.acceptProposedAction()
+            return
+        super().dropEvent(event)
+
     def message(self, text):
         QMessageBox.information(self, 'Atelier', text)
 
@@ -193,6 +212,9 @@ class Window(PresentationFeatures, LanguageFeatures, FilesFeatures, ProjectsFeat
         self.dismiss_definition_preview()
         self.save_queue.clear()
         self.git_refresh_timer.stop()
+        if hasattr(self, '_font_save_timer'):
+            self._font_save_timer.stop()
+            self.settings.setValue('font_size', self.font_size)
         self.search_generation += 1
         if hasattr(self, 'breakpoint_panel'):
             self.breakpoint_panel.close()
@@ -200,11 +222,6 @@ class Window(PresentationFeatures, LanguageFeatures, FilesFeatures, ProjectsFeat
         self.git_timer.stop()
         self.file_monitor.shutdown()
         self.terminal_tabs.shutdown()
-        self.test_panel.shutdown()
-        self.notes_panel.shutdown()
-        if self.update_worker and self.update_worker.isRunning():
-            self.update_worker.requestInterruption()
-            self.update_worker.wait(5000)
         for worker in [*self.workers, *self.save_workers, *self.validation_workers]:
             worker.requestInterruption()
             worker.wait(3000)
@@ -223,15 +240,9 @@ class Window(PresentationFeatures, LanguageFeatures, FilesFeatures, ProjectsFeat
             for editor in doc.editors:
                 editor.signature_timer.stop()
                 editor.hover_timer.stop()
+                editor.caret_blink_timer.stop()
         self.lsp.stop()
         self.auto_import.reset()
-        if self.pending_update:
-            from atelier.runtime.updates import launch_windows_update
-            payload, installation = self.pending_update
-            try:
-                launch_windows_update(payload, installation, os.getpid())
-            except (OSError, ValueError) as error:
-                self.message('Güncelleme başlatılamadı: ' + str(error))
         event.accept()
 
 

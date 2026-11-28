@@ -28,8 +28,8 @@ class ProjectSettings:
                     break
         return {
             'interpreter': interpreter or fallback,
-            'run_args': self.settings.value(key + 'run_args', ''),
-            'test_args': self.settings.value(key + 'test_args', ''),
+            'run_args': self.settings.value(key + 'run_args', '', type=str),
+            'test_args': self.settings.value(key + 'test_args', '', type=str),
         }
 
     def save(self, root, interpreter, run_args, test_args):

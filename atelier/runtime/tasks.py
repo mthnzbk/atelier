@@ -29,6 +29,8 @@ class TaskWorker(QObject):
 
     def start(self):
         env = QProcessEnvironment.systemEnvironment()
+        for key in ('PYTHONPATH', 'PYTHONHOME'):
+            env.remove(key)
         env.insert('PYTHONIOENCODING', 'utf-8')
         self.process.setProcessEnvironment(env)
         self.process.setWorkingDirectory(str(application_root()))
@@ -77,7 +79,8 @@ class TaskWorker(QObject):
         self.cancelled = True
         self.timer.stop()
         if self.process.state() != QProcess.ProcessState.NotRunning:
-            self.process.kill()
+            from atelier.runtime.process_tree import kill_qprocess
+            kill_qprocess(self.process, 0)
 
     def isRunning(self):
         return self.process.state() != QProcess.ProcessState.NotRunning

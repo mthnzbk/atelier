@@ -1,0 +1,263 @@
+"""Tests for themes, simplified menus/toolbar, multi-cursor blink, zoom, New Project Wizard, and roadmap features."""
+import os
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtGui import QTextCursor, QWheelEvent
+from PySide6.QtWidgets import QApplication, QInputDialog
+
+
+class NewFeaturesTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_all_icon_names_are_valid_svg_icons(self):
+        from atelier.ui.icons import NAMES, SVGS, icon
+        for key, glyph in NAMES.items():
+            self.assertIn(glyph, SVGS, f'{key}: missing glyph {glyph}')
+            self.assertFalse(icon(key).isNull(), f'{key}: null icon')
+
+    def test_new_themes_and_syntax_styles(self):
+        from atelier.ui.theme import PALETTES, AtelierDarkStyle, AtelierLightStyle, stylesheet, syntax_style
+        self.assertEqual({'Gece', 'Açık'}, set(PALETTES))
+        dark_css = stylesheet('Gece')
+        light_css = stylesheet('Açık')
+        self.assertIn('#141820', dark_css)
+        self.assertIn('#ffffff', light_css)
+        self.assertIs(AtelierDarkStyle, syntax_style('Gece'))
+        self.assertIs(AtelierLightStyle, syntax_style('Açık'))
+
+    def test_multicursor_blink_and_ctrl_wheel_zoom(self):
+        from atelier.editor.widget import Editor
+
+        editor = Editor()
+        editor.show()
+        editor.setPlainText('alpha alpha')
+        editor.moveCursor(QTextCursor.MoveOperation.Start)
+        editor.select_next_occurrence()
+        editor.select_next_occurrence()
+        self.assertEqual(1, len(editor.secondary_cursors))
+        with patch.object(editor, 'hasFocus', return_value=True):
+            editor.reset_cursor_blink()
+            self.assertTrue(editor.caret_blink_timer.isActive())
+            self.assertTrue(editor.caret_blink_on)
+            editor._toggle_cursor_blink()
+            self.assertFalse(editor.caret_blink_on)
+            editor._toggle_cursor_blink()
+            self.assertTrue(editor.caret_blink_on)
+
+        deltas = []
+        editor.zoom_requested.connect(deltas.append)
+        wheel_up = QWheelEvent(
+            QPointF(10, 10), QPointF(10, 10), QPoint(0, 0), QPoint(0, 120),
+            Qt.MouseButton.NoButton, Qt.KeyboardModifier.ControlModifier,
+            Qt.ScrollPhase.NoScrollPhase, False,
+        )
+        wheel_down = QWheelEvent(
+            QPointF(10, 10), QPointF(10, 10), QPoint(0, 0), QPoint(0, -120),
+            Qt.MouseButton.NoButton, Qt.KeyboardModifier.ControlModifier,
+            Qt.ScrollPhase.NoScrollPhase, False,
+        )
+        editor.wheelEvent(wheel_up)
+        editor.wheelEvent(wheel_down)
+        self.assertEqual([1, -1], deltas)
+        editor.caret_blink_timer.stop()
+        editor.close()
+
+    def test_editor_line_operations_and_bracket_matching(self):
+        from atelier.editor.document import Document
+        from atelier.editor.widget import Editor
+
+        editor = Editor()
+        editor.setPlainText('first\nsecond\nthird')
+        cursor = editor.textCursor()
+        cursor.setPosition(editor.document().findBlockByNumber(1).position())
+        editor.setTextCursor(cursor)
+        editor.move_lines(-1)
+        self.assertEqual('second\nfirst\nthird', editor.toPlainText())
+        editor.move_lines(1)
+        self.assertEqual('first\nsecond\nthird', editor.toPlainText())
+        editor.duplicate_lines()
+        self.assertEqual('first\nsecond\nsecond\nthird', editor.toPlainText())
+        editor.delete_lines()
+        self.assertEqual('first\nsecond\nthird', editor.toPlainText())
+
+        editor.setPlainText('call(a[0])')
+        c = editor.textCursor()
+        c.setPosition(4)
+        editor.setTextCursor(c)
+        self.assertEqual((4, 9), Document.matching_bracket(editor))
+        editor.close()
+
+    def test_all_project_templates_scaffold_valid_configs(self):
+        from atelier.projects.config import load_project_config
+        from atelier.projects.templates import TEMPLATES, scaffold_project
+
+        self.assertEqual(['pure_python', 'fastapi', 'pyside6'], [t.id for t in TEMPLATES])
+        for template in TEMPLATES:
+            with self.subTest(template=template.id), tempfile.TemporaryDirectory() as tmp:
+                target = Path(tmp) / f'demo_{template.id}'
+                result = scaffold_project(template.id, target, f'Demo {template.name}', {
+                    'port': 8080, 'include_crud': True, 'src_layout': True, 'include_tests': True,
+                })
+                self.assertTrue(result['entry'].is_file())
+                self.assertTrue((target / '.gitignore').is_file())
+                self.assertTrue((target / 'atelier.toml').is_file())
+                config = load_project_config(target)
+                self.assertIn(config['default_profile'], config['profiles'])
+                if template.id == 'fastapi':
+                    self.assertTrue((target / 'app/routers/items.py').is_file())
+                    self.assertTrue((target / 'requirements.txt').is_file())
+                    self.assertIn('fastapi', (target / 'requirements.txt').read_text(encoding='utf-8'))
+
+    def test_dotenv_loading_and_config_unknown_key_rejection(self):
+        from atelier.projects.config import ConfigError, validate_project_config
+        from atelier.projects.run_profiles import load_dotenv_file
+
+        with tempfile.TemporaryDirectory() as tmp:
+            env_file = Path(tmp) / '.env'
+            env_file.write_text('# comment\nAPI_KEY="secret123"\nexport DEBUG=true\nPORT=8000\n', encoding='utf-8')
+            loaded = load_dotenv_file(env_file)
+            self.assertEqual({'API_KEY': 'secret123', 'DEBUG': 'true', 'PORT': '8000'}, loaded)
+
+        with self.assertRaises(ConfigError):
+            validate_project_config({'task': {'test': {'args': ['-m', 'pytest']}}})
+
+    def test_multiline_regex_search_and_replace_parity(self):
+        from atelier.workers.tasks import replace, search
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'sample.py').write_text('foo\nbar\nbaz\n', encoding='utf-8')
+            found = search({'root': str(root), 'query': r'foo\nbar', 'regex': True})
+            replaced = replace({'root': str(root), 'query': r'foo\nbar', 'replacement': 'ok', 'regex': True})
+            self.assertEqual(1, len(found))
+            self.assertEqual(1, len(replaced))
+            self.assertEqual('ok\nbaz\n', replaced[0]['updated'])
+
+    def test_ty_lsp_completion_and_pull_diagnostics(self):
+        from PySide6.QtCore import QSettings
+        from PySide6.QtTest import QTest
+        from atelier.app.window import Window
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            settings = QSettings(str(root / 'settings.ini'), QSettings.Format.IniFormat)
+            with patch.object(Window, 'read_project_trust', return_value=True):
+                window = Window(root=root, settings=settings)
+            try:
+                for _ in range(100):
+                    self.app.processEvents()
+                    if window.lsp.initialized:
+                        break
+                    QTest.qWait(50)
+                self.assertTrue(window.lsp.initialized, window.lsp.last_error)
+
+                sample = root / 'typed_demo.py'
+                sample.write_text('import os\nx: int = "wrong"\nos.\n', encoding='utf-8')
+                doc = window.open_path(sample)
+                for _ in range(80):
+                    self.app.processEvents()
+                    if doc.diagnostics:
+                        break
+                    QTest.qWait(50)
+                self.assertTrue(doc.diagnostics, 'ty must report type diagnostics via pull diagnostics')
+                self.assertTrue(any('int' in d['message'] or 'assignable' in d['message'] for d in doc.diagnostics))
+
+                # Request completion after `os.`
+                cursor = doc.editor.textCursor()
+                cursor.setPosition(doc.editor.document().findBlockByNumber(2).position() + 3)
+                doc.editor.setTextCursor(cursor)
+                window.complete(doc)
+                for _ in range(80):
+                    self.app.processEvents()
+                    if doc.editor.popup.count() > 0:
+                        break
+                    QTest.qWait(50)
+                self.assertGreater(doc.editor.popup.count(), 10)
+            finally:
+                for doc in window.documents:
+                    doc.editor.document().setModified(False)
+                window.close()
+                window.deleteLater()
+                self.app.processEvents()
+
+    def test_terminal_ansi_color_resolution(self):
+        from atelier.terminal.panel import resolve_ansi_color
+
+        self.assertIsNone(resolve_ansi_color('default'))
+        self.assertEqual('#f87171', resolve_ansi_color('red', light=False).name())
+        self.assertEqual('#dc2626', resolve_ansi_color('red', light=True).name())
+        self.assertEqual('#12ab34', resolve_ansi_color('12ab34').name())
+
+    def test_window_menus_toolbar_zoom_goto_line_find_counter_and_wizard_dialog(self):
+        from PySide6.QtCore import QSettings
+        from atelier.app.window import Window
+        from atelier.ui.new_project import NewProjectDialog
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            settings = QSettings(str(root / 'settings.ini'), QSettings.Format.IniFormat)
+            with patch.object(Window, 'read_project_trust', return_value=False):
+                window = Window(root=root, settings=settings)
+            try:
+                menu_titles = [act.text() for act in window.menuBar().actions()]
+                self.assertEqual(['Dosya', 'Düzenle', 'Kod', 'Çalıştır', 'Görünüm'], menu_titles)
+                self.assertIn('new_project', window.actions)
+                self.assertIn('goto_line', window.actions)
+
+                # Font zoom must not trigger expensive rehighlight
+                initial_size = window.font_size
+                with patch.object(window.editor.highlighter, 'rehighlight') as rehighlight:
+                    window.adjust_font_size(2)
+                    self.assertEqual(initial_size + 2, window.font_size)
+                    self.assertEqual(initial_size + 2, window.editor.font().pointSize())
+                    window.reset_font_size()
+                    self.assertEqual(12, window.font_size)
+                    rehighlight.assert_not_called()
+
+                # Find bar counter
+                window.editor.setPlainText('alpha beta alpha gamma alpha')
+                window.show_find()
+                window.find_text.setText('alpha')
+                self.assertIn('3', window.find_count.text())
+                window.find_next()
+                self.assertEqual('1 / 3', window.find_count.text())
+                window.hide_find()
+                self.assertEqual('', window.find_count.text())
+
+                # Go to line
+                window.editor.setPlainText('l1\nl2\nl3\nl4\n')
+                with patch.object(QInputDialog, 'getText', return_value=('3:2', True)):
+                    window.goto_line()
+                self.assertEqual(2, window.editor.textCursor().blockNumber())
+                self.assertEqual(1, window.editor.textCursor().positionInBlock())
+
+                # New Project Wizard UI (FastAPI template without venv/pip)
+                dialog = NewProjectDialog(window)
+                dialog.template_list.setCurrentRow(1)  # FastAPI
+                self.assertEqual('fastapi', dialog.current_template().id)
+                dialog.location_edit.setText(str(root))
+                dialog.name_edit.setText('my_fastapi_app')
+                dialog.create_venv_check.setChecked(False)
+                dialog.install_deps_check.setChecked(False)
+                dialog.git_init_check.setChecked(False)
+                dialog.create_project()
+                self.assertEqual(root / 'my_fastapi_app', dialog.created_root)
+                self.assertTrue((root / 'my_fastapi_app' / 'app' / 'main.py').is_file())
+                dialog.deleteLater()
+            finally:
+                for doc in window.documents:
+                    doc.editor.document().setModified(False)
+                window.close()
+                window.deleteLater()
+                self.app.processEvents()
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

@@ -20,7 +20,7 @@ class ProjectModel(QFileSystemModel):
                         Qt.ItemDataRole.ForegroundRole, Qt.ItemDataRole.ToolTipRole])
 
     def data(self, index, role=Qt.ItemDataRole.DisplayRole):
-        if index.isValid() and index.column() == 0:
+        if self.git_states and index.isValid() and index.column() == 0:
             state = self.git_states.get(str(Path(self.filePath(index)).resolve()))
             if state and role == Qt.ItemDataRole.ForegroundRole:
                 if 'U' in state or state in ('AA', 'DD'):

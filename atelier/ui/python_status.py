@@ -24,7 +24,6 @@ class PythonStatusDialog(QDialog):
         layout.addWidget(self.details)
         buttons = QHBoxLayout()
         layout.addLayout(buttons)
-        window.button(buttons, 'Proje ortamını hazırla…', self.prepare_project)
         window.button(buttons, 'Yorumlayıcı seç…', self.choose_python)
         window.button(buttons, 'Yeniden tara', self.rescan)
         window.button(buttons, 'LSP’yi yeniden başlat', window.start_lsp)
@@ -43,10 +42,6 @@ class PythonStatusDialog(QDialog):
 
     def choose_python(self):
         self.window.manage_python()
-        self.refresh_environment()
-
-    def prepare_project(self):
-        self.window.manage_python(prepare=True)
         self.refresh_environment()
 
     def rescan(self):

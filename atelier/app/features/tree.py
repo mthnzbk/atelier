@@ -34,10 +34,6 @@ class TreeFeatures:
             self.open_path(path) for path in paths if path.is_file()])
         if self.root not in paths:
             menu.addSeparator()
-            if len(paths) == 1 and self.fs.git_states.get(str(paths[0].resolve()), '') in {
-                    'DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU'}:
-                add('Git çakışmasını çöz…', 'merge_conflicts',
-                    lambda: self.resolve_conflicts(paths[0]))
             add('Yeniden adlandır…' if len(paths) == 1 else 'Toplu yeniden adlandır…', 'rename',
                 lambda: self.tree_rename(paths[0]) if len(paths) == 1 else self.tree_batch_rename(paths))
             if all(not path.is_symlink() and (path.suffix == '.py' or path.is_dir())
@@ -48,9 +44,25 @@ class TreeFeatures:
                 paths[0]) if len(paths) == 1 else self.tree_delete_many(paths))
         menu.addSeparator()
         add('Git: seçilenleri hazırla', 'git', lambda: self.stage_tree_paths(paths))
+        if len(paths) == 1:
+            add('Dosya gezgininde göster', 'project', lambda: self.reveal_in_explorer(paths[0]))
         add('Yolları kopyala', 'open', lambda: QApplication.clipboard().setText(
             '\n'.join(str(path) for path in paths)))
         menu.exec(self.tree.viewport().mapToGlobal(position))
+
+    def reveal_in_explorer(self, path):
+        import os
+        import subprocess
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        path = Path(path).resolve()
+        if os.name == 'nt':
+            try:
+                subprocess.Popen(['explorer.exe', f'/select,{path}'] if path.is_file() else ['explorer.exe', str(path)])
+                return
+            except OSError:
+                pass
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path if path.is_dir() else path.parent)))
 
     def refactor_tree_paths(self, paths):
         for path in paths:
@@ -224,7 +236,7 @@ class TreeFeatures:
             if not name or name in ('.', '..') or any(c in name for c in '/\\'):
                 raise ValueError('Tek bir dosya/klasör adı girin.')
             target = self.checked_tree_path(path.with_name(name))
-            if target.exists():
+            if target.exists() and not (path.exists() and target.samefile(path)):
                 raise ValueError('Bu isimde bir dosya/klasör zaten var.')
             if refactor:
                 if path.is_symlink():
@@ -255,6 +267,8 @@ class TreeFeatures:
             else:
                 path.rename(target)
                 self.relocate_documents(path, target)
+            if target.suffix.lower() in ('.py', '.pyw', '.pyi') or target.is_dir():
+                self.auto_import.invalidate()
             self.refresh_git()
             return target
         except Exception as error:

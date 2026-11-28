@@ -70,12 +70,13 @@ class LanguageFeatures:
     def open_document(self, doc):
         if doc.large_file or doc.synced is not None or not self.lsp or not self.lsp.initialized:
             return
-        if doc.path and doc.path.suffix.lower() not in ('.py', '.pyw'):
+        if doc.path and doc.path.suffix.lower() not in ('.py', '.pyw', '.pyi'):
             return
         doc.version += 1
         doc.synced = doc.editor.toPlainText()
         self.lsp.notify('textDocument/didOpen', {'textDocument': {'uri': doc.uri,
                                                                   'languageId': 'python', 'version': doc.version, 'text': doc.synced}})
+        self.lsp.pull_diagnostics(doc.uri, doc.version)
 
     def sync_document(self, doc):
         doc.timer.stop()
@@ -87,6 +88,7 @@ class LanguageFeatures:
             doc.synced = text
             self.lsp.notify('textDocument/didChange', {'textDocument': {'uri': doc.uri, 'version': doc.version},
                                                        'contentChanges': [{'text': text}]})
+            self.lsp.pull_diagnostics(doc.uri, doc.version)
 
     def diagnostics(self, params):
         for doc in self.documents:
@@ -389,7 +391,7 @@ class LanguageFeatures:
         self.request_at('textDocument/definition', receive, doc, editor)
 
     def rename_symbol(self):
-        if not self.current or not self.lsp.initialized:
+        if not self.current or self.current.large_file or not self.lsp.initialized:
             return
         cursor = self.editor.textCursor()
         cursor.select(QTextCursor.SelectionType.WordUnderCursor)
@@ -466,30 +468,14 @@ class LanguageFeatures:
             if after:
                 after()
             return
-        if doc.language in WEB_FORMAT_LANGUAGES:
-            self.cancel_save(doc)
-            if len(self.save_workers) >= 2:
-                self.statusBar().showMessage('Biçimlendirme işlemleri sürüyor. Biraz sonra tekrar deneyin.', 5000)
-                return
-            self.launch_save_actions(doc, doc.path, self.root, doc.editor.toPlainText(),
-                                     doc.edit_generation, {'format_web_on_save': True},
-                                     manual=True, after=after)
+        self.cancel_save(doc)
+        if len(self.save_workers) >= 2:
+            self.statusBar().showMessage('Biçimlendirme işlemleri sürüyor. Biraz sonra tekrar deneyin.', 5000)
             return
-        if not self.lsp.initialized:
-            self.message('Biçimlendirme için LSP bağlantısını bekleyin.')
-            return
-        self.sync_document(doc)
-        source = doc.editor.toPlainText()
-        client = self.lsp
-
-        def receive(result):
-            if not self.closing and self.lsp is client and doc in self.documents and doc.editor.toPlainText() == source:
-                if result:
-                    self.apply_edits(doc, result)
-                if after:
-                    after()
-        self.lsp.request('textDocument/formatting', {'textDocument': {'uri': doc.uri},
-                                                     'options': {'tabSize': 4, 'insertSpaces': True}}, receive)
+        options = {'format_web_on_save': True} if doc.language in WEB_FORMAT_LANGUAGES else {'format_on_save': True}
+        target = doc.path or (self.root / 'untitled.py')
+        self.launch_save_actions(doc, target, self.root, doc.editor.toPlainText(),
+                                 doc.edit_generation, options, manual=True, after=after)
 
     def replace_document_text(self, doc, text):
         self.apply_edits(doc, [{'range': {'start': {'line': 0, 'character': 0}, 'end': {
@@ -531,7 +517,6 @@ class LanguageFeatures:
                 return
             project.do(changes)
             self.reload_document(doc, confirm=False)
-            self.file_history.snapshot(doc.path, doc.editor.toPlainText())
         except Exception as error:
             self.message(str(error))
         finally:
@@ -623,3 +608,26 @@ class LanguageFeatures:
         self.lsp.request('textDocument/codeAction', {'textDocument': {'uri': doc.uri},
                                                      'range': {'start': {'line': start.blockNumber(), 'character': start.positionInBlock()}, 'end': {'line': end.blockNumber(), 'character': end.positionInBlock()}},
                                                      'context': {'diagnostics': [diagnostic for diagnostic in doc.diagnostics if start.blockNumber() <= diagnostic['range']['start']['line'] <= end.blockNumber()]}}, received)
+
+    def run_python_linter(self, tool):
+        if not self.require_project_trust():
+            return
+        from PySide6.QtCore import QProcess
+        if self.runner.state() != QProcess.ProcessState.NotRunning or self.debugger.active:
+            self.message('Önce çalışan programı durdurun.')
+            return
+        from atelier.projects.environments import PYTHON_MISSING, clean_environment, valid_python_path
+        from atelier.runtime.paths import find_tool_command
+        if not valid_python_path(self.interpreter):
+            self.message(PYTHON_MISSING)
+            return
+        if not self.save_modified_for_run():
+            return
+        target = str(self.current.path) if (self.current and self.current.path and self.current.language == 'python') else '.'
+        subargs = ['check', target] if tool == 'ruff' else ['check', '--python', self.interpreter, target]
+        program, args = find_tool_command(tool, self.interpreter, subargs)
+        self.append_output(f'\n▶ {tool.upper()} denetimi ({Path(target).name if target != "." else self.root.name})\n', activate=True)
+        self.output_root = self.root
+        self.runner.setWorkingDirectory(str(self.root))
+        self.runner.setProcessEnvironment(clean_environment())
+        self.runner.start(program, args)

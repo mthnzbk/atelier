@@ -3,7 +3,7 @@ import re
 import shutil
 from pathlib import Path
 from PySide6.QtCore import Qt, QTimer, QProcess, QProcessEnvironment
-from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QLineEdit, QLabel, QListWidget, QListWidgetItem, QMessageBox, QInputDialog, QDialog, QDialogButtonBox
+from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QLineEdit, QLabel, QListWidget, QListWidgetItem, QMessageBox, QDialog, QDialogButtonBox
 
 
 class GitFeatures:
@@ -149,52 +149,6 @@ class GitFeatures:
             self.bottom.show()
             self.bottom.setCurrentIndex(3)
             self.refresh_git()
-
-    def resolve_conflicts(self, path=None):
-        root = self.root
-        selected = Path(path or self.selected_git_path()).resolve(
-        ) if path or self.selected_git_path() else None
-
-        def receive(code, text):
-            if self.root != root or self.closing:
-                return
-            if code:
-                self.message('Çakışmalar listelenemedi: ' + text)
-                return
-            choices = list(dict.fromkeys(name for name in text.split('\0') if name))
-            if not choices:
-                self.statusBar().showMessage('Bu projede çözülmemiş Git çakışması yok.', 5000)
-                return
-            name = next((name for name in choices if (root / name).resolve() == selected), None)
-            if name is None:
-                if len(choices) == 1:
-                    name = choices[0]
-                else:
-                    name, ok = QInputDialog.getItem(
-                        self, 'Git çakışmaları', 'Çözülecek dosya:', choices, editable=False)
-                    if not ok:
-                        return
-            target = root / name
-            if target.is_symlink() or not target.is_file() or root not in target.resolve().parents:
-                self.message('Bu çakışma bir metin dosyası olarak açılamıyor; Git üzerinden çözün.')
-                return
-            doc = self.open_path(target)
-            if not doc:
-                return
-            if doc.large_file:
-                self.message('Büyük dosya modunda çakışma işaretlerini editörde elle çözebilirsiniz.')
-                return
-            self.cancel_save(doc)
-            from atelier.git.merge import MergeDialog
-            try:
-                dialog = MergeDialog(self, doc)
-            except (OSError, ValueError) as error:
-                self.message(str(error))
-                return
-            dialog.exec()
-            dialog.deleteLater()
-        self.git_command(['diff', '--name-only', '--diff-filter=U',
-                         '-z', '--relative', '--', '.'], receive)
 
     def selected_git_path(self):
         item = self.git_list.currentItem()
@@ -345,6 +299,8 @@ class GitFeatures:
                          upstream)
 
     def git_init(self):
+        if not self.require_project_trust():
+            return
         target = self.root
         answer = QMessageBox.question(self, 'Git deposu başlat',
                                       f'{target}\n\nBu klasörde git init çalıştırılsın mı?',
@@ -378,74 +334,3 @@ class GitFeatures:
                 self.statusBar().showMessage('Git deposu ve Python .gitignore kuralları hazır.', 6000)
                 self.refresh_git()
             self.git_operation(['init'], 'Git deposu hazır.', after=add_python_ignores)
-
-    def git_compare(self):
-        path = self.current.path if self.current else None
-        if not path:
-            self.message('Önce kaydedilmiş bir dosya açın.')
-            return
-        if self.current.editor.document().isModified() and not self.save(allow_format=False):
-            return
-        from atelier.git.compare import GitCompare
-        GitCompare(self, path).exec()
-
-    def stage_selected_lines(self):
-        doc = self.current
-        if not doc or not doc.path:
-            self.message('Önce bir dosya açıp kaydedin.')
-            return
-        if doc.editor.document().isModified() and not self.save(doc=doc, allow_format=False):
-            return
-        first, last = doc.editor.selected_blocks()
-        self.prepare_partial_stage(doc.path, first, last)
-
-    def prepare_partial_stage(self, path, first, last, review=True, after=None):
-        path = Path(path).resolve()
-
-        def root_received(code, text):
-            if code:
-                self.message(text)
-                return
-            repository = Path(text.strip())
-            relative = path.relative_to(repository).as_posix()
-
-            def base_received(code, base):
-                if code:
-                    self.message(
-                        'Satır bazında hazırlamak için dosya Git tarafından izleniyor olmalıdır. Yeni dosyayı önce Git ekle ile hazırlayın.')
-                    return
-                try:
-                    with path.open(encoding='utf-8', newline='') as source:
-                        working = source.read()
-                    if '\r\n' not in base:
-                        working = working.replace('\r\n', '\n')
-                except (OSError, UnicodeError) as error:
-                    self.message(str(error))
-                    return
-                from atelier.git.partial import selected_patch
-                patch = selected_patch(base, working, relative, first, last)
-                if not patch:
-                    self.message('Seçili satırlarda hazırlanmamış değişiklik bulunamadı.')
-                    return
-                if review and not self.review_change('Seçili Git değişiklikleri · yalnızca index değişir',
-                                                     'Eşit olmayan satır değiştirme/silme grupları bölünmeden hazırlanır.\n\n' + patch):
-                    return
-
-                def checked(code, text):
-                    if code:
-                        self.message(
-                            'Index değişmiş olabilir; seçim tekrar hazırlanmalıdır.\n' + text)
-                        return
-                    self.git_command(['apply', '--cached', '--whitespace=nowarn',
-                                     '-'], applied, input_text=patch)
-
-                def applied(code, text):
-                    if code:
-                        self.message(text)
-                    else:
-                        self.refresh_git()
-                        if after:
-                            after()
-                self.git_command(['apply', '--cached', '--check', '-'], checked, input_text=patch)
-            self.git_command(['show', ':' + relative], base_received)
-        self.git_command(['rev-parse', '--show-toplevel'], root_received)

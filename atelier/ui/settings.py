@@ -1,4 +1,5 @@
 import json
+import shlex
 import shutil
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QTabWidget, QWidget, QFormLayout, QCheckBox, QSpinBox, QLineEdit,
                                QComboBox, QDialogButtonBox, QTreeWidget, QTreeWidgetItem, QKeySequenceEdit, QFontComboBox, QLabel, QPushButton, QScrollArea, QFrame)
@@ -65,7 +66,7 @@ class SettingsDialog(QDialog):
         python.addRow(QLabel('Bu proje: ' + str(window.root)))
         self.interpreter = QLineEdit(window.interpreter)
         python.addRow('Python yolu', self.interpreter)
-        manage = QPushButton('Python ortamları ve paketleri yönet…')
+        manage = QPushButton('Python ortamını seç / oluştur…')
 
         def open_environments():
             window.manage_python()
@@ -76,25 +77,21 @@ class SettingsDialog(QDialog):
         python.addRow('Çalıştırma argümanları', self.args)
         self.refresh_terminal = check(python, 'Python değişince boşta olan terminali yenile',
                                       window.refresh_idle_terminal)
-        self.format_save = check(python, 'Kaydederken Python biçimlendir', window.format_on_save)
+        self.format_save = check(python, 'Kaydederken Python biçimlendir (Ruff)', window.format_on_save)
         self.format_web_save = check(
             python,
             'Kaydederken HTML, CSS, JavaScript ve JSON biçimlendir',
             window.format_web_on_save)
-        self.import_save = check(python, 'Kaydederken importları düzenle', window.save_imports)
+        self.import_save = check(python, 'Kaydederken importları düzenle (Ruff)', window.save_imports)
         self.trim_save = check(python, 'Satır sonundaki boşlukları temizle', window.save_trim)
         self.newline_save = check(python, 'Dosya sonuna satır sonu ekle', window.save_final_newline)
         python.addRow(QLabel('Kayıt işlemleri bu proje için saklanır.'))
         git = page('Git')
         self.git_enabled = check(git, 'Git etkin', window.git_enabled)
-        self.git_path = QLineEdit(window.git_executable or shutil.which('git') or '')
+        self.git_path = QLineEdit(window.git_executable)
+        self.git_path.setPlaceholderText(shutil.which('git') or 'git')
         git.addRow('Git yolu (boş: PATH)', self.git_path)
         self.git_interval = spin(git, 'Yenileme aralığı (saniye)', window.git_interval, 2, 120)
-        tests = page('Testler')
-        self.test_args = QLineEdit(window.test_args)
-        tests.addRow('Proje pytest argümanları', self.test_args)
-        self.coverage = check(tests, 'Çalıştırırken test kapsamını ölç', window.coverage_enabled)
-        tests.addRow(QLabel('Seçili Python ortamında coverage paketi gerekir.'))
         shortcuts = QTreeWidget()
         shortcuts.setHeaderLabels(['İşlem', 'Kısayol'])
         tabs.addTab(shortcuts, 'Kısayollar')
@@ -122,6 +119,11 @@ class SettingsDialog(QDialog):
         if entered and not valid_python_path(entered):
             w.message('Python yolu bulunamadı.')
             return
+        try:
+            shlex.split(self.args.text())
+        except ValueError as error:
+            w.message(str(error))
+            return
         seen = {}
         for key, edit in self.keys.items():
             value = edit.keySequence().toString()
@@ -141,17 +143,17 @@ class SettingsDialog(QDialog):
             w.python_preference = valid_python_path(entered)
         w.resolve_python_environment()
         changed = previous != w.interpreter
-        w.run_args, w.test_args = self.args.text(), self.test_args.text()
+        w.run_args = self.args.text()
         w.git_enabled, w.git_executable, w.git_interval = self.git_enabled.isChecked(
         ), self.git_path.text(), self.git_interval.value()
-        w.coverage_enabled, w.format_on_save = self.coverage.isChecked(), self.format_save.isChecked()
+        w.format_on_save = self.format_save.isChecked()
         w.refresh_idle_terminal = self.refresh_terminal.isChecked()
         w.format_web_on_save = self.format_web_save.isChecked()
         w.save_imports, w.save_trim, w.save_final_newline = self.import_save.isChecked(
         ), self.trim_save.isChecked(), self.newline_save.isChecked()
         w.store_save_actions()
         for key in ['tab_width', 'completion_delay', 'auto_complete', 'restore_enabled', 'autorecovery_enabled', 'theme', 'font_family', 'font_size', 'active_guide',
-                    'git_enabled', 'git_executable', 'git_interval', 'coverage_enabled']:
+                    'git_enabled', 'git_executable', 'git_interval']:
             w.settings.setValue(key, getattr(w, key))
         w.settings.setValue('restore_session', w.restore_enabled)
         w.settings.setValue('autorecovery', w.autorecovery_enabled)
