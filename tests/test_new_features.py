@@ -195,6 +195,55 @@ class NewFeaturesTests(unittest.TestCase):
         self.assertEqual('#dc2626', resolve_ansi_color('red', light=True).name())
         self.assertEqual('#12ab34', resolve_ansi_color('12ab34').name())
 
+    def test_terminal_resize_preserves_initial_output_and_prompt(self):
+        import pyte
+        from atelier.terminal.panel import resize_screen_preserving_top
+
+        screen = pyte.HistoryScreen(110, 30, history=3000)
+        stream = pyte.Stream(screen)
+        stream.feed('Microsoft Windows [Version 10.0]\r\n(c) Microsoft.\r\n\r\n[Atelier] C:\\demo>')
+        resize_screen_preserving_top(screen, 10, 80)
+        joined = '\n'.join(line.rstrip() for line in screen.display)
+        self.assertIn('Microsoft Windows', joined)
+        self.assertIn('[Atelier] C:\\demo>', joined)
+        self.assertEqual(3, screen.cursor.y)
+
+        # Shrinking below content pushes top overflow into history instead of discarding it
+        resize_screen_preserving_top(screen, 2, 80)
+        self.assertGreaterEqual(len(screen.history.top), 2)
+        self.assertIn('[Atelier] C:\\demo>', '\n'.join(line.rstrip() for line in screen.display))
+
+    def test_persisted_font_size_and_lazy_markdown_preview_on_startup(self):
+        from PySide6.QtCore import QSettings
+        from atelier.app.window import Window
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            settings_path = root / 'font_settings.ini'
+            settings = QSettings(str(settings_path), QSettings.Format.IniFormat)
+            settings.setValue('font_size', 18)
+            settings.sync()
+            with patch.object(Window, 'read_project_trust', return_value=False):
+                window = Window(root=root, settings=settings)
+            try:
+                window.show()
+                self.app.processEvents()
+                self.assertEqual(18, window.font_size)
+                self.assertEqual(18, window.editor.font().pointSize())
+                self.assertEqual('Consolas', window.editor.font().family())
+                # Opening a Python document must not eagerly build MarkdownPreview
+                self.assertIsNone(window.current._preview)
+                # Adjusting font size and closing must persist new value
+                window.adjust_font_size(-3)
+                self.assertEqual(15, window.font_size)
+                self.assertEqual(15, window.editor.font().pointSize())
+            finally:
+                window.close()
+                window.deleteLater()
+                self.app.processEvents()
+            reloaded = QSettings(str(settings_path), QSettings.Format.IniFormat)
+            self.assertEqual(15, int(reloaded.value('font_size', 12)))
+
     def test_window_menus_toolbar_zoom_goto_line_find_counter_and_wizard_dialog(self):
         from PySide6.QtCore import QSettings
         from atelier.app.window import Window

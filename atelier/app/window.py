@@ -50,8 +50,11 @@ class Window(PresentationFeatures, LanguageFeatures, FilesFeatures, ProjectsFeat
         self.theme = self.settings.value('theme', 'Gece')
         if self.theme not in PALETTES:
             self.theme = 'Gece'
-        self.font_size = int(self.settings.value('font_size', 12))
-        self.font_family = self.settings.value('font_family', 'Consolas')
+        try:
+            self.font_size = max(9, min(28, int(self.settings.value('font_size', 12))))
+        except (TypeError, ValueError):
+            self.font_size = 12
+        self.font_family = self.settings.value('font_family', 'Consolas') or 'Consolas'
         self.format_on_save = self.settings.value('format_on_save', False, type=bool)
         self.format_web_on_save = False
         self.save_imports = self.save_trim = self.save_final_newline = False
@@ -106,6 +109,7 @@ class Window(PresentationFeatures, LanguageFeatures, FilesFeatures, ProjectsFeat
         self.resize(1440, 940)
         self.setMinimumSize(900, 620)
         self.setAcceptDrops(True)
+        self._applied_icon_color = None
         self.build_ui()
         self.build_actions()
         self.runner = QProcess(self)
@@ -214,7 +218,8 @@ class Window(PresentationFeatures, LanguageFeatures, FilesFeatures, ProjectsFeat
         self.git_refresh_timer.stop()
         if hasattr(self, '_font_save_timer'):
             self._font_save_timer.stop()
-            self.settings.setValue('font_size', self.font_size)
+        self.settings.setValue('font_size', self.font_size)
+        self.settings.sync()
         self.search_generation += 1
         if hasattr(self, 'breakpoint_panel'):
             self.breakpoint_panel.close()
@@ -254,6 +259,8 @@ def run():
     app.setOrganizationName('Atelier')
     app.setApplicationName('AtelierPythonStudio')
     app.setStyle('Fusion')
+    from PySide6.QtGui import QFont
+    app.setFont(QFont('Segoe UI', 9))
     settings_file = os.environ.get('ATELIER_SETTINGS_FILE')
     settings = QSettings(settings_file, QSettings.Format.IniFormat) if settings_file else None
     window = Window(settings=settings)

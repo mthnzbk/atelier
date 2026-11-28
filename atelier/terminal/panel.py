@@ -2,7 +2,6 @@
 import json
 import re
 from pathlib import Path
-import pyte
 from atelier.runtime.paths import worker_command
 from atelier.ui.icons import for_text
 from PySide6.QtCore import Qt, QProcess, QTimer, Signal
@@ -37,6 +36,39 @@ def resolve_ansi_color(name, light=False):
     if len(name) == 6 and all(ch in '0123456789abcdefABCDEF' for ch in name):
         return QColor('#' + name)
     return None
+
+
+def resize_screen_preserving_top(screen, rows, columns):
+    """Resize a pyte HistoryScreen without deleting visible top lines when shrinking empty space."""
+    if rows == screen.lines and columns == screen.columns:
+        return
+    if rows >= screen.lines:
+        screen.resize(lines=rows, columns=columns)
+        return
+    last_content = screen.cursor.y
+    for y, row in screen.buffer.items():
+        if y > last_content and any(ch.data != ' ' for ch in row.values()):
+            last_content = y
+    drop = max(0, last_content - (rows - 1))
+    if drop > 0:
+        for y in range(drop):
+            screen.history.top.append(screen.buffer.get(y, {}))
+        shifted = {y - drop: row for y, row in screen.buffer.items() if y >= drop}
+        screen.buffer.clear()
+        screen.buffer.update(shifted)
+        screen.cursor.y = max(0, screen.cursor.y - drop)
+    for y in [y for y in screen.buffer if y >= rows]:
+        screen.buffer.pop(y, None)
+    if columns < screen.columns:
+        for row in screen.buffer.values():
+            for x in range(columns, screen.columns):
+                row.pop(x, None)
+    screen.lines = rows
+    screen.columns = columns
+    screen.cursor.x = min(screen.cursor.x, max(0, columns - 1))
+    screen.cursor.y = min(screen.cursor.y, max(0, rows - 1))
+    screen.set_margins()
+    screen.dirty.update(range(rows))
 
 
 class TerminalView(QPlainTextEdit):
@@ -145,10 +177,11 @@ class TerminalPanel(QWidget):
         self.interpreter = ''
         self.terminal_size = None
         self.render_count = 0
+        self._pending_start = False
+        self._screen = None
+        self._stream = None
         self.resize_timer = QTimer(self, interval=100, singleShot=True)
         self.resize_timer.timeout.connect(self.apply_resize)
-        self.screen = pyte.HistoryScreen(110, 30, history=3000)
-        self.stream = pyte.Stream(self.screen)
         self.render_timer = QTimer(self, interval=25, singleShot=True)
         self.render_timer.timeout.connect(self.render)
         layout = QVBoxLayout(self)
@@ -169,20 +202,57 @@ class TerminalPanel(QWidget):
         self.view.resized.connect(self.resize_terminal)
         layout.addWidget(self.view)
 
+    def _ensure_screen(self, rows=14, columns=110):
+        if self._screen is None:
+            import pyte
+            self._screen = pyte.HistoryScreen(columns, rows, history=3000)
+            self._stream = pyte.Stream(self._screen)
+        return self._screen
+
+    @property
+    def screen(self):
+        return self._ensure_screen()
+
+    @property
+    def stream(self):
+        self._ensure_screen()
+        return self._stream
+
+    def _measure_viewport(self):
+        vp = self.view.viewport()
+        if not self.view.isVisible() or vp.width() < 80 or vp.height() < 40:
+            return None
+        columns = max(20, int(vp.width() / max(1, self.view.fontMetrics().horizontalAdvance('M'))))
+        rows = max(5, int(vp.height() / max(1, self.view.fontMetrics().height())))
+        return rows, columns
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self._pending_start:
+            self.start()
+        elif self.ready:
+            self.resize_terminal()
+            self.render_timer.start()
+
     def start(self):
+        self._pending_start = False
         if self.process.state() != QProcess.ProcessState.NotRunning:
             return
+        measured = self._measure_viewport()
+        rows, columns = measured if measured else (14, 110)
+        self._ensure_screen(rows, columns)
         self.clear()
+        resize_screen_preserving_top(self.screen, rows, columns)
         self.ready = False
         self.prompt_idle = False
         self.expect_prompt = True
         self.input_id = 0
         self.buffer.clear()
-        self.terminal_size = None
+        self.terminal_size = (rows, columns) if measured else None
         self.root = self.root_provider()
         self.interpreter = self.interpreter_provider()
         self.label.setText('Terminal · ' + str(self.root))
-        program, arguments = worker_command('terminal', str(self.root), self.interpreter)
+        program, arguments = worker_command('terminal', str(self.root), self.interpreter, str(rows), str(columns))
         self.process.start(program, arguments)
 
     def refresh_idle_environment(self):
@@ -218,7 +288,8 @@ class TerminalPanel(QWidget):
                 continue
             if message.get('ready'):
                 self.ready = True
-                self.resize_terminal()
+                if self._measure_viewport():
+                    self.resize_terminal()
             if self.expect_prompt and message.get('prompt') == self.input_id:
                 self.prompt_idle = True
             if message.get('data'):
@@ -247,20 +318,32 @@ class TerminalPanel(QWidget):
         self.resize_timer.start()
 
     def apply_resize(self):
-        columns = max(20, int(self.view.viewport().width() /
-                              max(1, self.view.fontMetrics().horizontalAdvance('M'))))
-        rows = max(5, int(self.view.viewport().height() / max(1, self.view.fontMetrics().height())))
+        measured = self._measure_viewport()
+        if not measured:
+            return
+        rows, columns = measured
         if (rows, columns) == self.terminal_size:
             return
         self.terminal_size = (rows, columns)
-        self.screen.resize(lines=rows, columns=columns)
+        if self._screen is not None:
+            resize_screen_preserving_top(self._screen, rows, columns)
         self.send({'resize': [rows, columns]})
-        self.render_timer.start()
+        if self._screen is not None:
+            self.render_timer.start()
 
     def render(self):
+        if self._screen is None:
+            return
         history = [''.join(line[x].data if x in line else ' ' for x in range(self.screen.columns)).rstrip()
                    for line in self.screen.history.top]
-        text = '\n'.join(history + self.screen.display)
+        display = self.screen.display
+        last_line = self.screen.cursor.y
+        for idx in range(len(display) - 1, last_line, -1):
+            if display[idx].strip():
+                last_line = idx
+                break
+        visible_display = [line.rstrip() for line in display[:last_line + 1]]
+        text = '\n'.join(history + visible_display)
         scrollbar = self.view.verticalScrollBar()
         at_bottom = scrollbar.value() >= scrollbar.maximum() - 1
         scroll = scrollbar.value()
@@ -270,7 +353,7 @@ class TerminalPanel(QWidget):
         if text != self.view.toPlainText():
             self.render_count += 1
             self.view.setPlainText(text)
-            self._apply_ansi_colors(len(history))
+            self._apply_ansi_colors(len(history), len(visible_display))
         block = self.view.document().findBlockByNumber(len(history) + self.screen.cursor.y)
         cursor = QTextCursor(block) if block.isValid() else self.view.textCursor()
         if block.isValid():
@@ -290,11 +373,12 @@ class TerminalPanel(QWidget):
         else:
             scrollbar.setValue(scroll)
 
-    def _apply_ansi_colors(self, history_lines):
+    def _apply_ansi_colors(self, history_lines, visible_rows=None):
         light = self.view.palette().base().color().lightness() >= 128
         selections = []
         doc = self.view.document()
-        for row_idx in range(self.screen.lines):
+        row_count = self.screen.lines if visible_rows is None else min(self.screen.lines, visible_rows)
+        for row_idx in range(row_count):
             row = self.screen.buffer.get(row_idx)
             if not row:
                 continue
@@ -331,13 +415,15 @@ class TerminalPanel(QWidget):
         self.view.setExtraSelections(selections)
 
     def clear(self):
-        self.screen.reset()
+        if self._screen is not None:
+            self._screen.reset()
         self.view.clear()
         self.view.set_terminal_cursor(None)
         if self.ready:
             self.render_timer.start()
 
     def shutdown(self):
+        self._pending_start = False
         self.render_timer.stop()
         self.resize_timer.stop()
         self.ready = False

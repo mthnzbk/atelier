@@ -177,7 +177,10 @@ class ProjectsFeatures:
                     self.breakpoint_panel.refresh()
             finally:
                 self.restoring = False
-        self.refresh_git()
+        if restart:
+            self.refresh_git()
+        else:
+            self.git_refresh_timer.start()
         if trust is None:
             QTimer.singleShot(0, self, lambda: self.prompt_project_trust(root))
 

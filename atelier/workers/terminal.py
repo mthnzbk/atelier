@@ -28,15 +28,17 @@ def main():
         environment = interpreter.parent.parent
         if (environment / 'pyvenv.cfg').exists():
             env['VIRTUAL_ENV'] = str(environment)
+    rows = int(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3].isdigit() else 14
+    cols = int(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[4].isdigit() else 110
     if os.name == 'nt':
         from winpty import PtyProcess
         shell = os.environ.get('COMSPEC', 'cmd.exe')
         env['PROMPT'] = '[Atelier] $P$G'
-        process = PtyProcess.spawn([shell, '/Q'], cwd=root, env=env, dimensions=(30, 110))
+        process = PtyProcess.spawn([shell, '/Q'], cwd=root, env=env, dimensions=(rows, cols))
     else:
         from ptyprocess import PtyProcessUnicode
         process = PtyProcessUnicode.spawn(
-            [os.environ.get('SHELL', '/bin/sh'), '-i'], cwd=root, env=env, dimensions=(30, 110))
+            [os.environ.get('SHELL', '/bin/sh'), '-i'], cwd=root, env=env, dimensions=(rows, cols))
 
     def reader():
         tail = ''

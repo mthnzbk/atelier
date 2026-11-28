@@ -5,7 +5,6 @@ from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QColor, QTextCursor, QTextCharFormat
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QSplitter, QLabel, QComboBox, QTextEdit, QSizePolicy
 from atelier.editor.widget import Editor
-from atelier.ui.markdown import MarkdownPreview
 from atelier.languages.validation import LANGUAGES as VALIDATED_LANGUAGES
 from atelier.storage.text_format import TextFormat
 
@@ -62,9 +61,7 @@ class Document(QWidget):
         self.content_split = QSplitter()
         self.splitter = QSplitter()
         self.content_split.addWidget(self.splitter)
-        self.preview = MarkdownPreview()
-        self.content_split.addWidget(self.preview)
-        self.content_split.setSizes([650, 500])
+        self._preview = None
         layout.addWidget(self.content_split, 1)
         self.markdown_timer = QTimer(self, interval=220, singleShot=True)
         self.markdown_timer.timeout.connect(self.render_markdown)
@@ -124,6 +121,15 @@ class Document(QWidget):
         # Explicitly keeping an older local copy must also protect it on close.
         self.editor.document().setModified(True)
 
+    @property
+    def preview(self):
+        if self._preview is None:
+            from atelier.ui.markdown import MarkdownPreview
+            self._preview = MarkdownPreview()
+            self.content_split.addWidget(self._preview)
+            self.content_split.setSizes([650, 500])
+        return self._preview
+
     def render_markdown(self):
         if self.language == 'markdown' and not self.large_file:
             self.preview.render(
@@ -133,12 +139,17 @@ class Document(QWidget):
 
     def update_markdown_mode(self, *_):
         markdown = getattr(self, 'language', '') == 'markdown' and not self.large_file
+        if not markdown:
+            if self._preview is not None:
+                self._preview.hide()
+            self.splitter.setVisible(True)
+            return
         index = self.markdown_mode.currentIndex()
-        self.preview.setVisible(markdown and index != 0)
-        self.splitter.setVisible(not markdown or index in (0, 1))
-        self.preview.tabs.setCurrentIndex(1 if index == 3 else 0)
-        if markdown:
-            self.render_markdown()
+        preview = self.preview
+        preview.setVisible(index != 0)
+        self.splitter.setVisible(index in (0, 1))
+        preview.tabs.setCurrentIndex(1 if index == 3 else 0)
+        self.render_markdown()
 
     @property
     def editor(self):

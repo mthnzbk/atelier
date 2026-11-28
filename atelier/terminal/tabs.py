@@ -1,8 +1,6 @@
 """Independent terminal sessions grouped by project."""
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QLabel, QPushButton, QStackedWidget, QTabWidget
-
-from atelier.terminal.panel import TerminalPanel
 
 
 class TerminalTabs(QStackedWidget):
@@ -39,17 +37,18 @@ class TerminalTabs(QStackedWidget):
             self.pages[root] = tabs
             self.addWidget(tabs)
             self.setCurrentWidget(tabs)
-            self.new_session(focus=False)
+            self.new_session(focus=False, defer_start=True)
         else:
             self.setCurrentWidget(tabs)
 
-    def new_session(self, *, focus=True):
+    def new_session(self, *, focus=True, defer_start=False):
         if not self.window.project_trusted:
             return
         root = self.window.root
         if root not in self.pages:
             self.show_project()
             return self.active
+        from atelier.terminal.panel import TerminalPanel
         tabs = self.pages[root]
         session = TerminalPanel(lambda: root, lambda: self.window.interpreter)
         session.view.navigate.connect(self.window.goto_test)
@@ -59,7 +58,11 @@ class TerminalTabs(QStackedWidget):
             number += 1
         tabs.addTab(session, f'Terminal {number}')
         tabs.setCurrentWidget(session)
-        session.start()
+        if defer_start:
+            session._pending_start = True
+            QTimer.singleShot(0, session, lambda: session.start() if session._pending_start else None)
+        else:
+            session.start()
         if focus:
             session.view.setFocus()
         return session

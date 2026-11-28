@@ -16,6 +16,7 @@ class SessionFeatures:
         self.settings.setValue('layout/bottom_visible', not self.bottom.isHidden())
         self.settings.setValue('layout/sidebar_tab', self.sidebar.currentIndex())
         self.settings.setValue('layout/bottom_tab', self.bottom.currentIndex())
+        self.settings.setValue('font_size', self.font_size)
         self.settings.setValue('run_args', self.run_args)
         self.project_profiles.save(self.root, self.python_preference, self.run_args, self.test_args)
         self.settings.sync()

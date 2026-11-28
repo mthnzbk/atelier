@@ -324,9 +324,12 @@ class PresentationFeatures:
         self.navigation_panel = navigation
         self.bottom.addTab(navigation, 'Kod gezinmesi')
 
+    def theme_icon_color(self):
+        return '#3558d6' if self.theme == 'Açık' else '#7aa2f7'
+
     def button(self, layout, text, callback):
         button = QPushButton(text)
-        button.setIcon(for_text(text))
+        button.setIcon(for_text(text, self.theme_icon_color()))
         button.setProperty('materialButton', True)
         button.clicked.connect(lambda checked=False: callback())
         layout.addWidget(button)
@@ -339,10 +342,11 @@ class PresentationFeatures:
         run_menu = self.menuBar().addMenu('Çalıştır')
         view_menu = self.menuBar().addMenu('Görünüm')
         self.actions = {}
+        icon_color = self.theme_icon_color()
 
         def action(key, label, shortcut, callback, menu, checkable=False):
             a = QAction(label, self)
-            a.setIcon(icon(key))
+            a.setIcon(icon(key, icon_color))
             if shortcut:
                 a.setShortcut(shortcut)
             a.setCheckable(checkable)
@@ -556,8 +560,12 @@ class PresentationFeatures:
                 editor.update_gutter_margin()
         if not hasattr(self, '_font_save_timer'):
             from PySide6.QtCore import QTimer
-            self._font_save_timer = QTimer(self, singleShot=True, interval=300)
-            self._font_save_timer.timeout.connect(lambda: self.settings.setValue('font_size', self.font_size))
+            self._font_save_timer = QTimer(self, singleShot=True, interval=250)
+
+            def flush_font_size():
+                self.settings.setValue('font_size', self.font_size)
+                self.settings.sync()
+            self._font_save_timer.timeout.connect(flush_font_size)
         self._font_save_timer.start()
         self.statusBar().showMessage(f'Yazı tipi boyutu: {self.font_size} pt', 2000)
 
@@ -617,14 +625,20 @@ class PresentationFeatures:
         for role in (QPalette.ColorRole.Text, QPalette.ColorRole.ButtonText, QPalette.ColorRole.WindowText):
             palette.setColor(QPalette.ColorGroup.Disabled, role, QColor(colors['muted']))
         palette.setColor(QPalette.ColorRole.Mid, QColor(colors['border']))
-        QApplication.instance().setPalette(palette)
-        QApplication.instance().setStyleSheet(stylesheet(self.theme))
-        color = '#3558d6' if self.theme == 'Açık' else '#7aa2f7'
-        for key, act in self.actions.items():
-            act.setIcon(icon(key, color))
-        for button in self.findChildren(QPushButton):
-            if button.property('materialButton'):
-                button.setIcon(for_text(button.text(), color))
+        app = QApplication.instance()
+        if app.font().family() != 'Segoe UI' or app.font().pointSize() != 9:
+            app.setFont(QFont('Segoe UI', 9))
+        app.setPalette(palette)
+        app.setStyleSheet(stylesheet(self.theme))
+        color = self.theme_icon_color()
+        if getattr(self, '_applied_icon_color', None) != color:
+            if getattr(self, '_applied_icon_color', None) is not None:
+                for key, act in self.actions.items():
+                    act.setIcon(icon(key, color))
+                for button in self.findChildren(QPushButton):
+                    if button.property('materialButton'):
+                        button.setIcon(for_text(button.text(), color))
+            self._applied_icon_color = color
         for doc in self.documents:
             self.style_editor(doc.editors[0])
             for editor in doc.editors[1:]:

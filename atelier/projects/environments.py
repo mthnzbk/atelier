@@ -134,7 +134,8 @@ def discover_pythons(root, current, remembered=(), *, system_only=False):
 
 def select_project_python(root, preferred='', default=''):
     for candidate in (preferred, environment_python(root / '.venv'),
-                      environment_python(root / 'venv'), default):
+                      environment_python(root / 'venv'), default,
+                      shutil.which('python'), shutil.which('python3'), runtime_python()):
         if path := valid_python_path(candidate):
             return path
     return next(iter(discover_pythons(root, '', system_only=True)), '')

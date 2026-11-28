@@ -135,8 +135,6 @@ def stylesheet(name):
     QWidget {{
         background: {bg};
         color: {text};
-        font-family: 'Segoe UI', sans-serif;
-        font-size: 12px;
     }}
     QMainWindow, QDialog {{
         background: {bg};

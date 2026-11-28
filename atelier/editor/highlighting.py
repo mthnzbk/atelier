@@ -2,11 +2,29 @@
 import re
 from bisect import bisect_right
 from pygments import lex
-from pygments.lexers import PythonLexer, MarkdownLexer, get_lexer_by_name
 from pygments.token import String
 from PySide6.QtGui import QSyntaxHighlighter, QTextCharFormat, QColor, QFont
 from PySide6.QtCore import QTimer
 from atelier.ui.theme import AtelierDarkStyle
+
+_SHARED_PYTHON_LEXER = None
+_SHARED_MARKDOWN_LEXER = None
+
+
+def _python_lexer():
+    global _SHARED_PYTHON_LEXER
+    if _SHARED_PYTHON_LEXER is None:
+        from pygments.lexers.python import PythonLexer
+        _SHARED_PYTHON_LEXER = PythonLexer(ensurenl=False, stripnl=False)
+    return _SHARED_PYTHON_LEXER
+
+
+def _markdown_lexer():
+    global _SHARED_MARKDOWN_LEXER
+    if _SHARED_MARKDOWN_LEXER is None:
+        from pygments.lexers.markup import MarkdownLexer
+        _SHARED_MARKDOWN_LEXER = MarkdownLexer(ensurenl=False, stripnl=False)
+    return _SHARED_MARKDOWN_LEXER
 
 
 FILE_LANGUAGES = {
@@ -28,8 +46,6 @@ class Highlighter(QSyntaxHighlighter):
         self.style = AtelierDarkStyle
         self.formats = {}
         self.style_identity = None
-        self.python = PythonLexer(ensurenl=False, stripnl=False)
-        self.markdown = MarkdownLexer(ensurenl=False, stripnl=False)
         self.highlighted_blocks = 0
         self.document_lexer = None
         self.document_tokens = []
@@ -37,11 +53,23 @@ class Highlighter(QSyntaxHighlighter):
         self.refresh_timer.timeout.connect(self.refresh_document_tokens)
         document.contentsChange.connect(self.schedule_document_tokens)
 
+    @property
+    def python(self):
+        return _python_lexer()
+
+    @property
+    def markdown(self):
+        return _markdown_lexer()
+
     def set_language(self, language):
         self.language = language
         self.refresh_timer.stop()
         self.document_tokens = []
-        self.document_lexer = get_lexer_by_name(language) if language in DOCUMENT_LEXERS else None
+        if language in DOCUMENT_LEXERS:
+            from pygments.lexers import get_lexer_by_name
+            self.document_lexer = get_lexer_by_name(language)
+        else:
+            self.document_lexer = None
         if self.document_lexer:
             self.refresh_document_tokens()
         else:
