@@ -1,0 +1,151 @@
+name: Build & Publish Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.0.0-beta.1)'
+        required: true
+        default: 'v1.0.0-beta.1'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Nuitka Windows x64
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install build dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-build.txt
+
+      - name: Verify tools and run dry-run
+        run: |
+          ty --version
+          ruff --version
+          python build_nuitka.py --release --dry-run
+
+      - name: Build Windows x64 release ZIP with Nuitka
+        run: python build_nuitka.py --release --compiler msvc
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: atelier-windows-x64
+          path: dist/Atelier-*-windows-x64.zip
+          if-no-files-found: error
+
+  build-linux:
+    name: Nuitka Linux x64
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux build and Qt6 system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y patchelf ccache libegl1 libgl1 libxkbcommon0 libdbus-1-3 libxcb-cursor0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install build dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-build.txt
+
+      - name: Verify tools and run dry-run
+        run: |
+          ty --version
+          ruff --version
+          python build_nuitka.py --release --dry-run
+
+      - name: Build Linux x64 release tar.gz with Nuitka
+        run: python build_nuitka.py --release
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: atelier-linux-x64
+          path: dist/Atelier-*-linux-x64.tar.gz
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-windows, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download Windows & Linux artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Create source code ZIP archive
+        run: python3 build_nuitka.py --source-archive --output-dir release-assets
+
+      - name: Compute SHA-256 checksums
+        run: |
+          cd release-assets
+          sha256sum Atelier-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Determine release tag & prerelease flag
+        id: meta
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          if echo "$TAG" | grep -qiE '(alpha|beta|rc|test)'; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "Atelier · Python Studio ${{ steps.meta.outputs.tag }} (Test Sürümü)"
+          prerelease: ${{ steps.meta.outputs.prerelease }}
+          generate_release_notes: true
+          body: |
+            ## Atelier · Python Studio `${{ steps.meta.outputs.tag }}` (Test Sürümü)
+
+            Hızlı, hafif, **PySide6 + Astral `ty` LSP + `Ruff`** tabanlı Python editörü.
+
+            ### İndirilebilir Paketler
+            - **Windows x64 (Nuitka):** `Atelier-*-windows-x64.zip` — Çıkarıp `Atelier/Atelier.exe` dosyasını çalıştırın (`ty` ve `ruff` dahildir).
+            - **Linux x64 (Nuitka):** `Atelier-*-linux-x64.tar.gz` — `tar -xzf` ile çıkarıp `./Atelier/Atelier` dosyasını çalıştırın (`ty` ve `ruff` dahildir).
+            - **Kaynak Kod:** `Atelier-*-source.zip` (ve GitHub otomatik kaynak arşivleri).
+            - **Doğrulama:** `SHA256SUMS.txt`
+
+            ### Öne Çıkan Özellikler
+            - **Kod Tamamlama (`ty server` + `Ruff`):** Tür rozetli tamamlama listesi, sağda imza önizlemesi, yanda docstring kartı, `import` virgül/parantez tamamlaması, canlı Ruff lint & `Ctrl+.` hızlı düzeltmeleri, opsiyonel satır içi tip ipuçları (*Inlay Hints*).
+            - **Gezinme & Editör:** PyCharm tarzı `Ctrl+Tık` tanıma git, kelime vurgulama, `Ctrl+Shift+L` tüm eşleşmeler, `Alt+Shift+Sağ` akıllı seçim genişletme, eşzamanlı yanıp sönen çoklu imleç, kalıcı `Ctrl+Wheel` yazı boyutu, yerleşik hızlı Python `QSyntaxHighlighter`.
+            - **Proje & Arayüz:** Pure Python / FastAPI / PySide6 Yeni Proje Sihirbazı, Hoş Geldiniz ekranı, Gece/Açık temalar, sıfır bağımlılıklı SVG ikonlar, Yardım menüsü (`F1` kısayollar, araç durumu, Hakkında) ve gömülü çoklu terminal.
+          files: |
+            release-assets/Atelier-*
+            release-assets/SHA256SUMS.txt
