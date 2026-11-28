@@ -46,6 +46,7 @@ class SettingsDialog(QDialog):
         self.indent = spin(editor, 'Girinti genişliği', window.tab_width, 2, 8)
         self.delay = spin(editor, 'Tamamlama gecikmesi (ms)', window.completion_delay, 50, 1500)
         self.auto = check(editor, 'Yazarken tamamlama', window.auto_complete)
+        self.inlay_hints = check(editor, 'Satır içi tip ipuçları (Inlay Hints)', getattr(window, 'inlay_hints_enabled', True))
         self.restore = check(
             editor,
             'Açılışta son proje oturumunu geri yükle',
@@ -135,6 +136,16 @@ class SettingsDialog(QDialog):
         w.tab_width, w.completion_delay = self.indent.value(), self.delay.value()
         w.auto_complete, w.restore_enabled, w.autorecovery_enabled = self.auto.isChecked(
         ), self.restore.isChecked(), self.recovery.isChecked()
+        w.inlay_hints_enabled = self.inlay_hints.isChecked()
+        w.settings.setValue('inlay_hints', w.inlay_hints_enabled)
+        if not w.inlay_hints_enabled:
+            for doc in w.documents:
+                for ed in doc.editors:
+                    ed.inlay_hints = {}
+                    ed.viewport().update()
+        else:
+            for doc in w.documents:
+                w.request_inlay_hints(doc)
         w.theme, w.font_family, w.font_size = self.theme.currentText(
         ), self.family.currentFont().family(), self.size.value()
         w.active_guide, w.minimap_visible = self.guide.isChecked(), self.minimap.isChecked()

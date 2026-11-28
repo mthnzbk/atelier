@@ -2,9 +2,10 @@
 import re
 from atelier.editor.multicursor import MultiCursorMixin
 
-from PySide6.QtCore import QTimer, Qt, Signal, QSize
-from PySide6.QtGui import QColor, QFont, QPainter, QTextCursor
-from PySide6.QtWidgets import QApplication, QListWidget, QPlainTextEdit, QWidget
+from PySide6.QtCore import QRectF, QTimer, Qt, Signal, QSize
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QTextCursor
+from PySide6.QtWidgets import QApplication, QPlainTextEdit, QWidget
+from atelier.ui.completion_popup import CompletionPopup
 
 
 def units(text):
@@ -43,6 +44,8 @@ class Editor(MultiCursorMixin, QPlainTextEdit):
     breakpoint_toggled = Signal(int)
     quick_fix_requested = Signal()
     zoom_requested = Signal(int)
+    definition_clicked = Signal(object)
+    link_highlight_changed = Signal()
 
     def __init__(self):
         super().__init__()
@@ -58,6 +61,8 @@ class Editor(MultiCursorMixin, QPlainTextEdit):
         self.highlighter = Highlighter(self.document())
         self.gutter = LineNumbers(self)
         self.diagnostic_lines = {}
+        self.inlay_hints = {}
+        self.ctrl_link_span = None
         self.breakpoints = set()
         self.git_lines = {}
         self.execution_line = None
@@ -69,11 +74,8 @@ class Editor(MultiCursorMixin, QPlainTextEdit):
         self.updateRequest.connect(self.update_gutter)
         self.cursorPositionChanged.connect(self.gutter.update)
         self.update_gutter_margin()
-        self.popup = QListWidget(self)
-        self.popup.setWindowFlags(Qt.WindowType.ToolTip)
-        self.popup.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.popup = CompletionPopup(self)
         self.popup.itemClicked.connect(self.accept_completion)
-        self.popup.hide()
         from atelier.editor.signature import SignaturePopup
         self.signature_popup=SignaturePopup(self)
         self.language = 'python'
@@ -118,13 +120,67 @@ class Editor(MultiCursorMixin, QPlainTextEdit):
     def reveal_line(self, line):
         self.structure.reveal(line)
 
+    def _clear_ctrl_link(self):
+        if self.ctrl_link_span is not None:
+            self.ctrl_link_span = None
+            self.viewport().setCursor(Qt.CursorShape.IBeamCursor)
+            self.link_highlight_changed.emit()
+
+    def _identifier_span_at(self, point):
+        cursor = self.cursorForPosition(point)
+        block = cursor.block()
+        if not block.isValid():
+            return None
+        text = block.text()
+        col = cursor.positionInBlock()
+        if col >= len(text) or not (text[col].isalnum() or text[col] == '_'):
+            if col > 0 and (text[col - 1].isalnum() or text[col - 1] == '_'):
+                col -= 1
+            else:
+                return None
+        start = col
+        while start > 0 and (text[start - 1].isalnum() or text[start - 1] == '_'):
+            start -= 1
+        end = col + 1
+        while end < len(text) and (text[end].isalnum() or text[end] == '_'):
+            end += 1
+        word = text[start:end]
+        import keyword
+        if not word.isidentifier() or keyword.iskeyword(word):
+            return None
+        return block.position() + start, block.position() + end
+
     def mouseMoveEvent(self, event):
         super().mouseMoveEvent(event)
-        self.hover_position = event.position().toPoint()
+        point = event.position().toPoint()
+        self.hover_position = point
+        if (self.language == 'python' and not getattr(self, 'large_file', False)
+                and (event.modifiers() & Qt.KeyboardModifier.ControlModifier)):
+            span = self._identifier_span_at(point)
+            if span != self.ctrl_link_span:
+                self.ctrl_link_span = span
+                self.viewport().setCursor(
+                    Qt.CursorShape.PointingHandCursor if span else Qt.CursorShape.IBeamCursor)
+                self.link_highlight_changed.emit()
+        else:
+            self._clear_ctrl_link()
         self.hover_timer.start()
 
-    def mousePressEvent(self,event):
-        if event.modifiers() & Qt.KeyboardModifier.AltModifier and event.button()==Qt.MouseButton.LeftButton:
+    def mousePressEvent(self, event):
+        mods = event.modifiers()
+        if (event.button() == Qt.MouseButton.LeftButton
+                and (mods & Qt.KeyboardModifier.ControlModifier)
+                and not (mods & Qt.KeyboardModifier.AltModifier)
+                and self.language == 'python' and not getattr(self, 'large_file', False)):
+            point = event.position().toPoint()
+            span = self._identifier_span_at(point)
+            if span:
+                self._clear_ctrl_link()
+                self.secondary_cursors.clear()
+                self.setTextCursor(self.cursorForPosition(point))
+                self.definition_clicked.emit(point)
+                return
+        if mods & Qt.KeyboardModifier.AltModifier and event.button() == Qt.MouseButton.LeftButton:
             self.secondary_cursors.append(QTextCursor(self.textCursor()))
             self.setTextCursor(self.cursorForPosition(event.position().toPoint()))
             self.refresh_multi()
@@ -133,9 +189,15 @@ class Editor(MultiCursorMixin, QPlainTextEdit):
         super().mousePressEvent(event)
         self.refresh_multi()
 
+    def keyReleaseEvent(self, event):
+        if event.key() == Qt.Key.Key_Control:
+            self._clear_ctrl_link()
+        super().keyReleaseEvent(event)
+
     def leaveEvent(self, event):
         self.hover_timer.stop()
         self.hover_position = None
+        self._clear_ctrl_link()
         super().leaveEvent(event)
 
     def _toggle_cursor_blink(self):
@@ -160,7 +222,9 @@ class Editor(MultiCursorMixin, QPlainTextEdit):
 
     def focusOutEvent(self, event):
         self.popup.hide()
-        if hasattr(self,'signature_popup'):self.signature_popup.hide()
+        self._clear_ctrl_link()
+        if hasattr(self, 'signature_popup'):
+            self.signature_popup.hide()
         self.caret_blink_timer.stop()
         self.caret_blink_on = False
         self.viewport().update()
@@ -276,6 +340,31 @@ class Editor(MultiCursorMixin, QPlainTextEdit):
                     cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock)
                     painter.drawText(self.cursorRect(cursor).right()+12,top+self.fontMetrics().ascent(),
                                      f'⋯ {self.structure.regions[block.blockNumber()]-block.blockNumber()} satır')
+                elif self.inlay_hints and block.blockNumber() in self.inlay_hints:
+                    hints_text = '  '.join(self.inlay_hints[block.blockNumber()])
+                    cursor = QTextCursor(block)
+                    cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock)
+                    hint_x = self.cursorRect(cursor).right() + 14
+                    hint_font = QFont(self.font())
+                    hint_font.setPointSize(max(8, self.font().pointSize() - 2))
+                    fm = QFontMetrics(hint_font)
+                    pill_w = fm.horizontalAdvance(hints_text) + 10
+                    pill_h = min(height - 2, fm.height() + 2)
+                    pill_y = top + max(1, (height - pill_h) // 2)
+                    light = self.palette().base().color().lightness() >= 128
+                    painter.save()
+                    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                    painter.setPen(Qt.PenStyle.NoPen)
+                    painter.setBrush(QColor('#e7ecf6' if light else '#1e2636'))
+                    painter.drawRoundedRect(QRectF(hint_x, pill_y, pill_w, pill_h), 4, 4)
+                    painter.setFont(hint_font)
+                    painter.setPen(QColor('#5e6c82' if light else '#7c8ea8'))
+                    painter.drawText(
+                        QRectF(hint_x + 5, pill_y, pill_w - 10, pill_h),
+                        Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                        hints_text,
+                    )
+                    painter.restore()
             top += height
             line = block.blockNumber()
             if line in self.structure.folded:
@@ -307,7 +396,8 @@ class Editor(MultiCursorMixin, QPlainTextEdit):
         if key == Qt.Key.Key_Escape:
             self.popup.hide()
             return
-        if self.popup.isVisible():
+        popup_was_visible = self.popup.isVisible()
+        if popup_was_visible:
             if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Tab):
                 self.accept_completion(self.popup.currentItem())
                 return
@@ -384,9 +474,26 @@ class Editor(MultiCursorMixin, QPlainTextEdit):
             self.insertPlainText('\n' + indent + (' '*getattr(self,'indent_width',4) if before.rstrip().endswith(':') else ''))
             return
         super().keyPressEvent(event)
-        if event.text() == ',':
-            self.signature_requested.emit()
-        if getattr(self,'auto_completion',True) and event.text() and (event.text().isalnum() or event.text() in '._'):
+        typed = event.text()
+        if typed == ',':
+            from atelier.languages.auto_import import detect_import_context
+            source = self.toPlainText()
+            pos = len(source.encode('utf-16-le')[:self.textCursor().position() * 2].decode('utf-16-le'))
+            if detect_import_context(source, pos) is not None:
+                if getattr(self, 'auto_completion', True):
+                    self.complete.emit()
+            else:
+                self.signature_requested.emit()
+        elif typed == ' ' and getattr(self, 'auto_completion', True):
+            from atelier.languages.auto_import import detect_import_context
+            source = self.toPlainText()
+            pos = len(source.encode('utf-16-le')[:self.textCursor().position() * 2].decode('utf-16-le'))
+            if detect_import_context(source, pos) is not None:
+                self.complete.emit()
+        elif getattr(self, 'auto_completion', True) and (
+            (typed and (typed.isalnum() or typed in '._'))
+            or (key == Qt.Key.Key_Backspace and popup_was_visible)
+        ):
             self.complete.emit()
 
     def selected_blocks(self):
@@ -511,6 +618,89 @@ class Editor(MultiCursorMixin, QPlainTextEdit):
         cursor.endEditBlock()
         self.setTextCursor(cursor)
 
+    def expand_selection(self):
+        """Iteratively expand selection: word -> dotted/call expr -> brackets/quotes -> line -> block."""
+        cursor = self.textCursor()
+        text = self.toPlainText()
+        if not text:
+            return
+        start, end = cursor.selectionStart(), cursor.selectionEnd()
+        total = len(text)
+
+        def apply(new_start, new_end):
+            if new_start <= start and new_end >= end and (new_start < start or new_end > end):
+                c = self.textCursor()
+                c.setPosition(new_start)
+                c.setPosition(new_end, QTextCursor.MoveMode.KeepAnchor)
+                self.setTextCursor(c)
+                return True
+            return False
+
+        # 1. Word under cursor
+        if start == end:
+            l, r = start, end
+            while l > 0 and (text[l - 1].isalnum() or text[l - 1] == '_'):
+                l -= 1
+            while r < total and (text[r].isalnum() or text[r] == '_'):
+                r += 1
+            if apply(l, r):
+                return
+
+        # 2. Dotted/attribute expression on same line (e.g. self.editor.textCursor)
+        l, r = start, end
+        while l > 0 and (text[l - 1].isalnum() or text[l - 1] in '_.'):
+            l -= 1
+        while r < total and (text[r].isalnum() or text[r] in '_.'):
+            r += 1
+        if apply(l, r):
+            return
+
+        # 3. Enclosing quotes or brackets
+        pairs = {'(': ')', '[': ']', '{': '}'}
+        closing_map = {')': '(', ']': '[', '}': '{'}
+        stack = []
+        enclosing = []
+        for idx, ch in enumerate(text):
+            if ch in pairs:
+                stack.append((ch, idx))
+            elif ch in closing_map and stack and stack[-1][0] == closing_map[ch]:
+                _, open_idx = stack.pop()
+                if open_idx <= start and idx + 1 >= end:
+                    enclosing.append((open_idx, idx + 1))
+        for open_idx, close_idx in sorted(enclosing, key=lambda span: span[1] - span[0]):
+            if apply(open_idx + 1, close_idx - 1):
+                return
+            if apply(open_idx, close_idx):
+                return
+
+        # 4. Current line (trimmed, then full line)
+        block = self.document().findBlock(start)
+        end_block = self.document().findBlock(max(start, end - 1))
+        line_start = block.position()
+        line_end = end_block.position() + max(0, end_block.length() - 1)
+        trimmed_start = line_start + (len(block.text()) - len(block.text().lstrip()))
+        if block == end_block and apply(trimmed_start, line_end):
+            return
+        if apply(line_start, line_end):
+            return
+
+        # 5. Enclosing indented block (CodeStructure region)
+        if hasattr(self, 'structure'):
+            cur_line = block.blockNumber()
+            regions = sorted(
+                ((s, e) for s, e in self.structure.regions.items() if s <= cur_line <= e),
+                key=lambda span: span[1] - span[0],
+            )
+            for s_line, e_line in regions:
+                sb = self.document().findBlockByNumber(s_line)
+                eb = self.document().findBlockByNumber(e_line)
+                if sb.isValid() and eb.isValid():
+                    if apply(sb.position(), eb.position() + max(0, eb.length() - 1)):
+                        return
+
+        # 6. Entire document
+        apply(0, total)
+
     def accept_completion(self, item):
         self.popup.hide()
         if not item:
@@ -537,7 +727,12 @@ class Editor(MultiCursorMixin, QPlainTextEdit):
         callable_item = data.get('kind') in (2, 3, 4, 7)
         suffix = self.toPlainText().encode('utf-16-le')[cursor.selectionEnd()*2:].decode('utf-16-le', 'ignore')
         line_prefix = cursor.block().text().encode('utf-16-le')[:(cursor.selectionStart()-cursor.block().position())*2].decode('utf-16-le', 'ignore')
-        import_context = re.match(r'^\s*(?:from\s+\S*|import\s+|from\s+\S+\s+import\s+)', line_prefix)
+        import_context = bool(re.match(r'^\s*(?:from\s+\S*|import\s+|from\s+\S+\s+import\s+)', line_prefix))
+        if not import_context and self.language == 'python':
+            from atelier.languages.auto_import import detect_import_context
+            src_now = self.toPlainText()
+            cpos = len(src_now.encode('utf-16-le')[:cursor.selectionStart() * 2].decode('utf-16-le'))
+            import_context = detect_import_context(src_now, cpos) is not None
         type_context = False
         if self.language == 'python' and callable_item:
             from atelier.languages.completion import is_type_context

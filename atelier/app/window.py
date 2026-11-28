@@ -13,7 +13,7 @@ from atelier.storage.sessions import SessionStore
 from atelier.runtime.paths import asset_path
 from atelier.projects.settings import ProjectSettings
 from atelier.projects.recent import RecentProjects
-from atelier.version import APP_VERSION
+from atelier.version import APP_STAGE, APP_VERSION
 from atelier.editor.document import Document
 
 
@@ -64,6 +64,7 @@ class Window(PresentationFeatures, LanguageFeatures, FilesFeatures, ProjectsFeat
         self.tab_width = int(self.settings.value('tab_width', 4))
         self.completion_delay = int(self.settings.value('completion_delay', 160))
         self.auto_complete = self.settings.value('auto_complete', True, type=bool)
+        self.inlay_hints_enabled = self.settings.value('inlay_hints', True, type=bool)
         self.active_guide = self.settings.value('active_guide', True, type=bool)
         self.git_enabled = self.settings.value('git_enabled', True, type=bool)
         self.git_executable = self.settings.value('git_executable', '')
@@ -84,6 +85,7 @@ class Window(PresentationFeatures, LanguageFeatures, FilesFeatures, ProjectsFeat
         self.workers = []
         self.save_workers = []
         self.validation_workers = []
+        self.ruff_workers = []
         self.validation_pending = set()
         self.save_queue = {}
         self.search_generation = 0
@@ -101,7 +103,7 @@ class Window(PresentationFeatures, LanguageFeatures, FilesFeatures, ProjectsFeat
         self.navigation_index = -1
         self.file_monitor = FileMonitor(self)
         self.file_monitor.changed.connect(self.external_changed)
-        self.setWindowTitle('Atelier · Python Studio ' + APP_VERSION)
+        self.setWindowTitle(f'Atelier · Python Studio {APP_VERSION} ({APP_STAGE})')
         logo = asset_path('atelier-logo.png')
         if logo.exists():
             self.setWindowIcon(QIcon(str(logo)))
@@ -227,7 +229,7 @@ class Window(PresentationFeatures, LanguageFeatures, FilesFeatures, ProjectsFeat
         self.git_timer.stop()
         self.file_monitor.shutdown()
         self.terminal_tabs.shutdown()
-        for worker in [*self.workers, *self.save_workers, *self.validation_workers]:
+        for worker in [*self.workers, *self.save_workers, *self.validation_workers, *self.ruff_workers]:
             worker.requestInterruption()
             worker.wait(3000)
         for process in list(self.processes):
@@ -242,6 +244,7 @@ class Window(PresentationFeatures, LanguageFeatures, FilesFeatures, ProjectsFeat
             doc.markdown_timer.stop()
             doc.diagnostics_timer.stop()
             doc.validation_timer.stop()
+            doc.ruff_timer.stop()
             for editor in doc.editors:
                 editor.signature_timer.stop()
                 editor.hover_timer.stop()

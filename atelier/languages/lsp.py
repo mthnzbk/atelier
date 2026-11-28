@@ -121,6 +121,17 @@ class Lsp(QProcess):
 
         self.request('textDocument/diagnostic', {'textDocument': {'uri': uri}}, receive)
 
+    def pull_inlay_hints(self, uri, end_line, callback):
+        if not self.initialized:
+            return
+        self.request('textDocument/inlayHint', {
+            'textDocument': {'uri': uri},
+            'range': {
+                'start': {'line': 0, 'character': 0},
+                'end': {'line': max(1, end_line), 'character': 0},
+            },
+        }, callback)
+
     def _handle_server_request(self, message):
         req_id = message['id']
         method = message.get('method', '')

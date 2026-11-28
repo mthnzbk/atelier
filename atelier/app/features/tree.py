@@ -64,6 +64,37 @@ class TreeFeatures:
                 pass
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(path if path.is_dir() else path.parent)))
 
+    def tree_move_paths(self, sources, destination):
+        try:
+            destination = self.checked_tree_path(destination)
+            if not destination.is_dir():
+                destination = destination.parent
+            plan = []
+            for src in sources:
+                src = self.checked_tree_path(src)
+                if src == self.root:
+                    raise ValueError('Proje kökü taşınamaz.')
+                if src == destination or src in destination.parents:
+                    continue
+                target = self.checked_tree_path(destination / src.name)
+                if target == src:
+                    continue
+                if target.exists():
+                    raise ValueError(f'Hedef klasörde zaten aynı adlı öğe var: {target.name}')
+                plan.append((src, target))
+            if not plan:
+                return False
+            for old, new in plan:
+                old.rename(new)
+                self.relocate_documents(old, new)
+            self.auto_import.invalidate()
+            self.refresh_git()
+            self.statusBar().showMessage(f'{len(plan)} öğe {destination.name} klasörüne taşındı.', 4000)
+            return True
+        except (OSError, ValueError) as error:
+            self.message(str(error))
+            return False
+
     def refactor_tree_paths(self, paths):
         for path in paths:
             if not self.tree_rename(path, refactor=True):

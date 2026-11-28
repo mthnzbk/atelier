@@ -31,6 +31,31 @@ class MultiCursorMixin:
             self.setTextCursor(match)
             self.refresh_multi()
 
+    def select_all_occurrences(self):
+        cursor = self.textCursor()
+        if not cursor.hasSelection():
+            cursor.select(QTextCursor.SelectionType.WordUnderCursor)
+            if not cursor.hasSelection():
+                return
+            self.setTextCursor(cursor)
+        value = cursor.selectedText().replace('\u2029', '\n')
+        if not value:
+            return
+        doc = self.document()
+        found = []
+        pos = 0
+        while len(found) < 500:
+            match = doc.find(value, pos)
+            if match.isNull():
+                break
+            found.append(match)
+            pos = max(pos + 1, match.selectionEnd())
+        if len(found) <= 1:
+            return
+        self.setTextCursor(found[0])
+        self.secondary_cursors = found[1:]
+        self.refresh_multi()
+
     def refresh_multi(self):
         self.reset_cursor_blink()
         self.setExtraSelections(getattr(self, 'base_selections', []))

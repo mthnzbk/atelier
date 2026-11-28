@@ -11,7 +11,7 @@ import sys
 import tempfile
 import zipfile
 
-from atelier.version import APP_VERSION
+from atelier.version import APP_VERSION, NUMERIC_VERSION
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -44,8 +44,8 @@ def compiler_command(output, compiler="msvc"):
         *toolchain,
         "--product-name=Atelier",
         "--file-description=Atelier Python Studio",
-        f"--file-version={APP_VERSION}",
-        f"--product-version={APP_VERSION}",
+        f"--file-version={NUMERIC_VERSION}",
+        f"--product-version={NUMERIC_VERSION}",
         f"--output-filename={EXE_NAME}",
         f"--output-dir={output}",
         str(PROJECT_ROOT / ("main.pyw" if (PROJECT_ROOT / "main.pyw").is_file() else "main.py")),

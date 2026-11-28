@@ -106,8 +106,24 @@ def rank_completions(items, source, start, end):
         elif isinstance(node, ast.ImportFrom) and node.module:
             modules.add(node.module)
 
+    prefix = source[start:end]
+    prefix_lower = prefix.lower()
+
     def priority(item):
         name = (item.get('filterText') or item['label']).split('(')[0].strip()
+        if prefix:
+            if name == prefix:
+                match_rank = 0
+            elif name.startswith(prefix):
+                match_rank = 1
+            elif name.lower().startswith(prefix_lower):
+                match_rank = 2
+            elif prefix_lower in name.lower():
+                match_rank = 3
+            else:
+                match_rank = 4
+        else:
+            match_rank = 0
         autoimport = bool(item.get('additionalTextEdits'))
         scope = next((index for index, binding in enumerate(reversed(bindings))
                       if name in binding.names), len(bindings))
@@ -117,6 +133,6 @@ def rank_completions(items, source, start, end):
             scope += 1
         module = item.get('_import_module', '')
         known_module = any(module == used or module.startswith(used + '.') for used in modules)
-        return autoimport, scope, not known_module if autoimport else False, -usage[name]
+        return autoimport, match_rank, scope, not known_module if autoimport else False, -usage[name], item.get('sortText') or name.lower()
 
     return sorted(items, key=priority)

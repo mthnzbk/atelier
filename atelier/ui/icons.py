@@ -101,6 +101,9 @@ NAMES = {
     'project_tasks': 'play_circle', 'project_config': 'file_cog',
     'python_status': 'info', 'reopen_tab': 'file_plus',
     'code_actions': 'bulb', 'peek_definition': 'eye',
+    'welcome': 'folder_star', 'expand_selection': 'code', 'inlay_hints': 'info',
+    'select_all_occ': 'cursor', 'help_welcome': 'folder_star',
+    'help_shortcuts': 'palette', 'help_tools': 'settings', 'about': 'info',
     'project_trust': 'shield', 'select_next': 'cursor', 'new_terminal': 'terminal',
 }
 

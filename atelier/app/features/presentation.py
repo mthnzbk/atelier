@@ -1,12 +1,12 @@
 """Main-window presentation actions, simplified menus, toolbar, and theming."""
 import json
 from pathlib import Path
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QDialog, QDialogButtonBox, QHBoxLayout,
     QLabel, QLineEdit, QListWidget, QMenu, QPlainTextEdit, QPushButton, QSizePolicy,
-    QSplitter, QTabWidget, QToolBar, QToolButton, QTreeView, QTreeWidget, QVBoxLayout, QWidget,
+    QSplitter, QStackedWidget, QTabBar, QTabWidget, QToolBar, QToolButton, QTreeView, QTreeWidget, QVBoxLayout, QWidget,
 )
 from atelier.ui.theme import PALETTES, stylesheet, syntax_style
 from atelier.projects.tree_model import ProjectModel
@@ -14,6 +14,58 @@ from atelier.ui.palette import CommandPalette
 from atelier.languages.validation import LANGUAGES as VALIDATED_LANGUAGES
 from atelier.languages.formatting import LANGUAGES as WEB_FORMAT_LANGUAGES
 from atelier.ui.icons import icon, for_text
+
+
+class EditorTabBar(QTabBar):
+    """Tab bar supporting middle-click close and right-click context menu."""
+    middle_clicked = Signal(int)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.MiddleButton:
+            index = self.tabAt(event.position().toPoint())
+            if index >= 0:
+                self.middle_clicked.emit(index)
+                event.accept()
+                return
+        super().mouseReleaseEvent(event)
+
+
+class ProjectTreeView(QTreeView):
+    """File tree supporting internal drag-and-drop file/folder moves."""
+    paths_dropped = Signal(list, object)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setDragEnabled(True)
+        self.setAcceptDrops(True)
+        self.setDropIndicatorShown(True)
+        self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        self.setDefaultDropAction(Qt.DropAction.MoveAction)
+
+    def dragMoveEvent(self, event):
+        if event.source() is self:
+            event.acceptProposedAction()
+            return
+        super().dragMoveEvent(event)
+
+    def dropEvent(self, event):
+        if event.source() is not self:
+            super().dropEvent(event)
+            return
+        model = self.model()
+        sources = sorted(
+            {Path(model.filePath(idx)).absolute() for idx in self.selectionModel().selectedRows(0)},
+            key=lambda p: len(p.parts),
+        )
+        target_index = self.indexAt(event.position().toPoint())
+        if target_index.isValid():
+            target_path = Path(model.filePath(target_index)).absolute()
+            destination = target_path if model.isDir(target_index) else target_path.parent
+        else:
+            destination = Path(model.rootPath()).absolute()
+        event.accept()
+        if sources:
+            self.paths_dropped.emit(sources, destination)
 
 
 class PresentationFeatures:
@@ -80,13 +132,14 @@ class PresentationFeatures:
         fl.addWidget(self.tree_filter)
         box.addWidget(filter_row)
         self.fs = ProjectModel(self)
-        self.tree = QTreeView()
+        self.tree = ProjectTreeView()
         self.tree.setModel(self.fs)
         self.tree.setHeaderHidden(True)
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.tree.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self.tree_menu)
+        self.tree.paths_dropped.connect(self.tree_move_paths)
         for i in range(1, 4):
             self.tree.hideColumn(i)
         self.tree.doubleClicked.connect(lambda index: self.open_path(
@@ -206,12 +259,50 @@ class PresentationFeatures:
         eb.addWidget(self.find_bar)
         self.tabs = QTabWidget()
         self.tabs.setObjectName('editorTabs')
+        tab_bar = EditorTabBar(self.tabs)
+        tab_bar.middle_clicked.connect(self.close_tab)
+        tab_bar.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        tab_bar.customContextMenuRequested.connect(self.tab_context_menu)
+        self.tabs.setTabBar(tab_bar)
         self.tabs.setTabsClosable(True)
         self.tabs.setMovable(True)
         self.tabs.tabCloseRequested.connect(self.close_tab)
         self.tabs.currentChanged.connect(self.tab_changed)
-        eb.addWidget(self.tabs)
+        self.editor_stack = QStackedWidget()
+        self.editor_stack.addWidget(self.tabs)
+        self._welcome_view = None
+        eb.addWidget(self.editor_stack)
         self.right_split.addWidget(editor_area)
+
+    def show_welcome(self):
+        if self._welcome_view is None:
+            from atelier.ui.welcome import WelcomeView
+            self._welcome_view = WelcomeView(self)
+            self.editor_stack.addWidget(self._welcome_view)
+        self._welcome_view.refresh()
+        self.editor_stack.setCurrentWidget(self._welcome_view)
+
+    def hide_welcome(self):
+        if hasattr(self, 'editor_stack'):
+            self.editor_stack.setCurrentWidget(self.tabs)
+
+    def tab_context_menu(self, position):
+        bar = self.tabs.tabBar()
+        index = bar.tabAt(position)
+        if index < 0:
+            return
+        doc = self.tabs.widget(index)
+        menu = QMenu(self)
+        menu.addAction('Sekmeyi kapat', lambda: self.close_tab(index))
+        menu.addAction('Diğer sekmeleri kapat', lambda: self.close_other_tabs(index))
+        menu.addAction('Sağdaki sekmeleri kapat', lambda: self.close_tabs_to_right(index))
+        menu.addAction('Tüm sekmeleri kapat', self.close_all_tabs)
+        if getattr(doc, 'path', None):
+            menu.addSeparator()
+            menu.addAction('Dosya yolunu kopyala', lambda: QApplication.clipboard().setText(str(doc.path)))
+            menu.addAction('Dosya gezgininde göster', lambda: self.reveal_in_explorer(doc.path))
+        menu.exec(bar.mapToGlobal(position))
+        menu.deleteLater()
 
     def build_bottom_panel(self):
         self.bottom = QTabWidget()
@@ -341,6 +432,7 @@ class PresentationFeatures:
         code_menu = self.menuBar().addMenu('Kod')
         run_menu = self.menuBar().addMenu('Çalıştır')
         view_menu = self.menuBar().addMenu('Görünüm')
+        help_menu = self.menuBar().addMenu('Yardım')
         self.actions = {}
         icon_color = self.theme_icon_color()
 
@@ -357,6 +449,7 @@ class PresentationFeatures:
             return a
 
         # --- Dosya ---
+        action('welcome', 'Hoş Geldiniz ekranı', '', self.show_welcome, file_menu)
         action('new_project', 'Yeni proje…', 'Ctrl+Shift+N', self.show_new_project_wizard, file_menu)
         action('new', 'Yeni dosya', 'Ctrl+N', self.new, file_menu)
         file_menu.addSeparator()
@@ -396,6 +489,10 @@ class PresentationFeatures:
                lambda: self.editor.toggle_comment() if self.editor else None, edit_menu)
         action('select_next', 'Sonraki eşleşmeye imleç ekle', 'Ctrl+D',
                lambda: self.editor.select_next_occurrence() if self.editor else None, edit_menu)
+        action('select_all_occ', 'Tüm eşleşmelere imleç ekle', 'Ctrl+Shift+L',
+               lambda: self.editor.select_all_occurrences() if self.editor else None, edit_menu)
+        action('expand_selection', 'Seçimi genişlet', 'Alt+Shift+Right',
+               lambda: self.editor.expand_selection() if self.editor else None, edit_menu)
         lines_sub = edit_menu.addMenu('Satır İşlemleri')
         action('move_up', 'Satırı yukarı taşı', 'Alt+Up',
                lambda: self.editor.move_lines(-1) if self.editor else None, lines_sub)
@@ -473,6 +570,8 @@ class PresentationFeatures:
         editor_sub = view_menu.addMenu('Editör Görünümü')
         action('split', 'Editörü böl / birleştir', 'Ctrl+\\', self.toggle_split, editor_sub)
         action('word_wrap', 'Sözcük kaydırma', 'Alt+Z', self.toggle_word_wrap, editor_sub, True).setChecked(self.word_wrap)
+        action('inlay_hints', 'Satır içi tip ipuçları', '', self.toggle_inlay_hints, editor_sub, True).setChecked(
+            getattr(self, 'inlay_hints_enabled', True))
         action('minimap', 'Minimap göster/gizle', '', self.toggle_minimap, editor_sub)
         editor_sub.addSeparator()
         action('fold', 'Bloğu katla/aç', 'Ctrl+Shift+[', self.toggle_fold, editor_sub)
@@ -484,6 +583,13 @@ class PresentationFeatures:
         tabs_sub = view_menu.addMenu('Sekmeler')
         action('recent_tab', 'Sonraki sekmeye geç', 'Ctrl+Tab', self.cycle_tabs, tabs_sub)
         action('recent_tab_reverse', 'Önceki sekmeye geç', 'Ctrl+Shift+Tab', lambda: self.cycle_tabs(-1), tabs_sub)
+
+        # --- Yardım ---
+        action('help_welcome', 'Hoş Geldiniz ekranı', '', self.show_welcome, help_menu)
+        action('help_shortcuts', 'Klavye kısayolları…', 'F1', self.show_shortcuts, help_menu)
+        action('help_tools', 'Araç ve ortam durumu (ty / Ruff)…', '', self.show_tool_status, help_menu)
+        help_menu.addSeparator()
+        action('about', 'Atelier Hakkında…', '', self.show_about, help_menu)
 
         # --- Redesigned Toolbar ---
         toolbar = QToolBar('Araçlar')
@@ -581,6 +687,20 @@ class PresentationFeatures:
         for doc in self.documents:
             for editor in doc.editors:
                 editor.setLineWrapMode(mode)
+
+    def toggle_inlay_hints(self, enabled=None):
+        self.inlay_hints_enabled = (not self.inlay_hints_enabled) if enabled is None else bool(enabled)
+        self.settings.setValue('inlay_hints', self.inlay_hints_enabled)
+        if 'inlay_hints' in self.actions:
+            self.actions['inlay_hints'].setChecked(self.inlay_hints_enabled)
+        if not self.inlay_hints_enabled:
+            for doc in self.documents:
+                for editor in doc.editors:
+                    editor.inlay_hints = {}
+                    editor.viewport().update()
+        else:
+            for doc in self.documents:
+                self.request_inlay_hints(doc)
 
     def set_editor_indentation(self, editor):
         language = getattr(editor, 'language', 'python')
@@ -726,6 +846,24 @@ class PresentationFeatures:
 
     def command_palette(self):
         dialog = CommandPalette(self)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def show_about(self):
+        from atelier.ui.help_dialogs import AboutDialog
+        dialog = AboutDialog(self)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def show_shortcuts(self):
+        from atelier.ui.help_dialogs import ShortcutsDialog
+        dialog = ShortcutsDialog(self)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def show_tool_status(self):
+        from atelier.ui.help_dialogs import ToolStatusDialog
+        dialog = ToolStatusDialog(self)
         dialog.exec()
         dialog.deleteLater()
 

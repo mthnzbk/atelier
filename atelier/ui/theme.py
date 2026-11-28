@@ -1,8 +1,4 @@
-"""Refined Atelier Gece (Dark) and Açık (Light) themes with balanced sizing."""
-from pygments.style import Style
-from pygments.token import (
-    Comment, Error, Generic, Keyword, Name, Number, Operator, Punctuation, String,
-)
+"""Refined Atelier Gece (Dark) and Açık (Light) themes with zero-Pygments startup."""
 from atelier.runtime.paths import asset_path
 
 
@@ -46,81 +42,126 @@ PALETTES = {
 }
 
 
-class AtelierDarkStyle(Style):
+class _BaseSyntaxStyle:
+    """Lightweight syntax palette; builds a Pygments Style lazily only for non-Python files."""
     background_color = '#141820'
     default_style = '#dfe6f2'
-    styles = {
-        Comment: 'italic #6d7c96',
-        Comment.Preproc: '#79c0ff',
-        Keyword: 'bold #c792ea',
-        Keyword.Constant: 'bold #ff9e64',
-        Keyword.Namespace: 'bold #c792ea',
-        Keyword.Type: '#7dcfff',
-        Operator: '#89ddff',
-        Operator.Word: 'bold #c792ea',
-        Punctuation: '#9aaac2',
-        Name: '#dfe6f2',
-        Name.Builtin: '#7dcfff',
-        Name.Builtin.Pseudo: 'italic #f7768e',
-        Name.Class: 'bold #ffcb6b',
-        Name.Decorator: '#7dcfff',
-        Name.Exception: 'bold #f87171',
-        Name.Function: '#7aa2f7',
-        Name.Function.Magic: '#7dcfff',
-        Name.Attribute: '#7dcfff',
-        Name.Tag: 'bold #f7768e',
-        Name.Variable: '#dfe6f2',
-        String: '#9ece6a',
-        String.Doc: 'italic #7eb38a',
-        String.Escape: '#89ddff',
-        String.Interpol: '#ff9e64',
-        Number: '#ff9e64',
-        Generic.Heading: 'bold #7aa2f7',
-        Generic.Subheading: 'bold #7dcfff',
-        Generic.Strong: 'bold',
-        Generic.Emph: 'italic',
-        Generic.Deleted: '#f87171',
-        Generic.Inserted: '#34d399',
-        Error: '#f87171',
+    tokens = {}
+    _pygments_cls = None
+
+    @classmethod
+    def pygments_style(cls):
+        if cls._pygments_cls is None:
+            from pygments.style import Style
+            from pygments.token import (
+                Comment, Error, Generic, Keyword, Name, Number, Operator, Punctuation, String,
+            )
+            t = cls.tokens
+            mapping = {
+                Comment: t['comment'],
+                Comment.Preproc: t['preproc'],
+                Keyword: t['keyword'],
+                Keyword.Constant: t['constant'],
+                Keyword.Namespace: t['keyword'],
+                Keyword.Type: t['type'],
+                Operator: t['operator'],
+                Operator.Word: t['keyword'],
+                Punctuation: t['punctuation'],
+                Name: t['name'],
+                Name.Builtin: t['builtin'],
+                Name.Builtin.Pseudo: t['pseudo'],
+                Name.Class: t['class'],
+                Name.Decorator: t['decorator'],
+                Name.Exception: t['exception'],
+                Name.Function: t['function'],
+                Name.Function.Magic: t['magic'],
+                Name.Attribute: t['decorator'],
+                Name.Tag: t['tag'],
+                Name.Variable: t['name'],
+                String: t['string'],
+                String.Doc: t['docstring'],
+                String.Escape: t['operator'],
+                String.Interpol: t['number'],
+                Number: t['number'],
+                Generic.Heading: t['heading'],
+                Generic.Subheading: t['subheading'],
+                Generic.Strong: 'bold',
+                Generic.Emph: 'italic',
+                Generic.Deleted: t['deleted'],
+                Generic.Inserted: t['inserted'],
+                Error: t['error'],
+            }
+            cls._pygments_cls = type(
+                cls.__name__ + 'Pygments',
+                (Style,),
+                {
+                    'background_color': cls.background_color,
+                    'default_style': cls.default_style,
+                    'styles': mapping,
+                },
+            )
+        return cls._pygments_cls
+
+
+class AtelierDarkStyle(_BaseSyntaxStyle):
+    background_color = '#141820'
+    default_style = '#dfe6f2'
+    tokens = {
+        'comment': 'italic #6d7c96',
+        'preproc': '#79c0ff',
+        'keyword': 'bold #c792ea',
+        'constant': 'bold #ff9e64',
+        'type': '#7dcfff',
+        'operator': '#89ddff',
+        'punctuation': '#9aaac2',
+        'name': '#dfe6f2',
+        'builtin': '#7dcfff',
+        'pseudo': 'italic #f7768e',
+        'class': 'bold #ffcb6b',
+        'decorator': '#7dcfff',
+        'exception': 'bold #f87171',
+        'function': '#7aa2f7',
+        'magic': '#7dcfff',
+        'tag': 'bold #f7768e',
+        'string': '#9ece6a',
+        'docstring': 'italic #7eb38a',
+        'number': '#ff9e64',
+        'heading': 'bold #7aa2f7',
+        'subheading': 'bold #7dcfff',
+        'deleted': '#f87171',
+        'inserted': '#34d399',
+        'error': '#f87171',
     }
 
 
-class AtelierLightStyle(Style):
+class AtelierLightStyle(_BaseSyntaxStyle):
     background_color = '#ffffff'
     default_style = '#1b2432'
-    styles = {
-        Comment: 'italic #748399',
-        Comment.Preproc: '#2563eb',
-        Keyword: 'bold #7c3aed',
-        Keyword.Constant: 'bold #c2410c',
-        Keyword.Namespace: 'bold #7c3aed',
-        Keyword.Type: '#0369a1',
-        Operator: '#0284c7',
-        Operator.Word: 'bold #7c3aed',
-        Punctuation: '#475569',
-        Name: '#1b2432',
-        Name.Builtin: '#0369a1',
-        Name.Builtin.Pseudo: 'italic #be123c',
-        Name.Class: 'bold #b45309',
-        Name.Decorator: '#0369a1',
-        Name.Exception: 'bold #dc2626',
-        Name.Function: '#2563eb',
-        Name.Function.Magic: '#0369a1',
-        Name.Attribute: '#0369a1',
-        Name.Tag: 'bold #be123c',
-        Name.Variable: '#1b2432',
-        String: '#15803d',
-        String.Doc: 'italic #2f7a4c',
-        String.Escape: '#0284c7',
-        String.Interpol: '#c2410c',
-        Number: '#c2410c',
-        Generic.Heading: 'bold #2563eb',
-        Generic.Subheading: 'bold #0369a1',
-        Generic.Strong: 'bold',
-        Generic.Emph: 'italic',
-        Generic.Deleted: '#dc2626',
-        Generic.Inserted: '#059669',
-        Error: '#dc2626',
+    tokens = {
+        'comment': 'italic #748399',
+        'preproc': '#2563eb',
+        'keyword': 'bold #7c3aed',
+        'constant': 'bold #c2410c',
+        'type': '#0369a1',
+        'operator': '#0284c7',
+        'punctuation': '#475569',
+        'name': '#1b2432',
+        'builtin': '#0369a1',
+        'pseudo': 'italic #be123c',
+        'class': 'bold #b45309',
+        'decorator': '#0369a1',
+        'exception': 'bold #dc2626',
+        'function': '#2563eb',
+        'magic': '#0369a1',
+        'tag': 'bold #be123c',
+        'string': '#15803d',
+        'docstring': 'italic #2f7a4c',
+        'number': '#c2410c',
+        'heading': 'bold #2563eb',
+        'subheading': 'bold #0369a1',
+        'deleted': '#dc2626',
+        'inserted': '#059669',
+        'error': '#dc2626',
     }
 
 
@@ -254,14 +295,14 @@ def stylesheet(name):
         background: {panel};
         border-color: {border};
     }}
-    QPushButton[accentButton="true"] {{
+    QPushButton[accentButton="true"], QToolButton[accentButton="true"] {{
         background: {accent};
         color: {accent_text};
         border: 1px solid {accent};
-        padding: 5px 14px;
+        padding: 4px 10px;
         font-weight: 600;
     }}
-    QPushButton[accentButton="true"]:hover {{
+    QPushButton[accentButton="true"]:hover, QToolButton[accentButton="true"]:hover {{
         background: {accent_hover};
         border-color: {accent_hover};
     }}

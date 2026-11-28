@@ -192,11 +192,62 @@ def validate_document(job):
     return validate(job['source'], job['language'], job['filename'])
 
 
+def ruff_lint(job):
+    from atelier.runtime.paths import find_tool_binary
+    ruff = find_tool_binary('ruff')
+    if not ruff:
+        return []
+    proc = subprocess.run(
+        [ruff, 'check', '--output-format', 'json', '--no-fix', '--stdin-filename', job['path'], '-'],
+        input=job['source'], text=True, encoding='utf-8', capture_output=True, timeout=8,
+    )
+    if proc.returncode not in (0, 1) or not proc.stdout.strip():
+        return []
+    try:
+        items = json.loads(proc.stdout)
+    except ValueError:
+        return []
+    diagnostics = []
+    for item in items:
+        loc = item.get('location') or {}
+        end = item.get('end_location') or loc
+        code = item.get('code') or ''
+        msg = item.get('message') or ''
+        severity = 1 if code.startswith(('E9', 'F821', 'F822', 'F823')) else 2
+        entry = {
+            'source': 'ruff',
+            'code': code,
+            'severity': severity,
+            'message': f'[{code}] {msg}' if code else msg,
+            'range': {
+                'start': {'line': max(0, loc.get('row', 1) - 1), 'character': max(0, loc.get('column', 1) - 1)},
+                'end': {'line': max(0, end.get('row', 1) - 1), 'character': max(0, end.get('column', 1) - 1)},
+            },
+        }
+        fix = item.get('fix')
+        if fix and fix.get('edits'):
+            entry['_ruff_fix'] = {
+                'title': f"[Ruff] {fix.get('message') or f'{code} düzelt'}",
+                'edits': [
+                    {
+                        'range': {
+                            'start': {'line': max(0, e['location']['row'] - 1), 'character': max(0, e['location']['column'] - 1)},
+                            'end': {'line': max(0, e['end_location']['row'] - 1), 'character': max(0, e['end_location']['column'] - 1)},
+                        },
+                        'newText': e.get('content', ''),
+                    }
+                    for e in fix['edits']
+                ],
+            }
+        diagnostics.append(entry)
+    return diagnostics
+
+
 def main():
     try:
         job = json.load(sys.stdin)
         result = {'search': search, 'replace': replace, 'symbols': symbols,
-                  'save': save, 'validate': validate_document}[job['operation']](job)
+                  'save': save, 'validate': validate_document, 'ruff_lint': ruff_lint}[job['operation']](job)
         print(json.dumps(dict(result=result), ensure_ascii=True))
     except Exception as error:
         print(json.dumps(dict(error=str(error)), ensure_ascii=True))

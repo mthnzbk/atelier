@@ -33,6 +33,7 @@ class FilesFeatures:
             self.restore_breakpoints(doc, self.closed_breakpoints.pop(str(doc.path), {}))
         self.tabs.addTab(doc, self.doc_name(doc))
         self.tabs.setCurrentWidget(doc)
+        self.hide_welcome()
         self.open_document(doc)
         self.file_monitor.track(doc)
         doc.editor.setFocus()
@@ -57,10 +58,54 @@ class FilesFeatures:
             for editor in doc.editors:
                 editor.popup.hide()
         self.update_position()
+        self.sync_tree_to_current()
         if self.current:
             self.current.diagnostics_timer.start()
         if hasattr(self, 'git_timer'):
             self.git_refresh_timer.start()
+
+    def sync_tree_to_current(self):
+        doc = self.current
+        if not doc or not doc.path or not hasattr(self, 'tree'):
+            return
+        if hasattr(self, 'tree_filter') and self.tree_filter.text().strip():
+            return
+        try:
+            if not doc.path.is_relative_to(self.root):
+                return
+        except ValueError:
+            return
+        index = self.fs.index(str(doc.path))
+        if index.isValid():
+            self.tree.setCurrentIndex(index)
+            self.tree.scrollTo(index)
+
+    def close_other_tabs(self, keep_index):
+        keep_doc = self.tabs.widget(keep_index)
+        for doc in list(self.documents):
+            if doc is not keep_doc:
+                idx = self.tabs.indexOf(doc)
+                if idx >= 0:
+                    self.close_tab(idx)
+
+    def close_tabs_to_right(self, index):
+        targets = [self.tabs.widget(i) for i in range(index + 1, self.tabs.count())]
+        for doc in targets:
+            idx = self.tabs.indexOf(doc)
+            if idx >= 0:
+                self.close_tab(idx)
+
+    def close_all_tabs(self):
+        for doc in list(self.documents):
+            if not self.confirm_saved(doc):
+                return
+            if doc.path and doc.path.is_file():
+                self.closed_tabs = [entry for entry in self.closed_tabs if entry[0] != doc.path]
+                self.closed_tabs.append((doc.path, 0, doc.editor.textCursor().position(),
+                                         doc.editor.verticalScrollBar().value(), doc.text_format.encoding))
+                del self.closed_tabs[:-25]
+            self.remove_document(doc)
+        self.show_welcome()
 
     def cycle_tabs(self, step=1):
         count = self.tabs.count()
@@ -354,9 +399,12 @@ class FilesFeatures:
         doc.markdown_timer.stop()
         doc.diagnostics_timer.stop()
         doc.validation_timer.stop()
+        doc.ruff_timer.stop()
         self.validation_pending.discard(doc)
         if doc.validation_worker:
             doc.validation_worker.requestInterruption()
+        if doc.ruff_worker:
+            doc.ruff_worker.requestInterruption()
         for editor in doc.editors:
             editor.signature_timer.stop()
             editor.hover_timer.stop()

@@ -1,6 +1,57 @@
 """Independent terminal sessions grouped by project."""
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QLabel, QPushButton, QStackedWidget, QTabWidget
+from PySide6.QtGui import QFont
+from PySide6.QtWidgets import QLabel, QStackedWidget, QTabWidget, QToolButton
+
+
+class TerminalTabWidget(QTabWidget):
+    """QTabWidget that places a prominent '+' button right next to the last tab."""
+
+    def __init__(self, on_add, parent=None):
+        super().__init__(parent)
+        self.setTabsClosable(True)
+        self.setMovable(True)
+        self.plus_button = QToolButton(self)
+        self.plus_button.setText('+')
+        self.plus_button.setToolTip('Yeni terminal sekmesi')
+        self.plus_button.setAccessibleName('Yeni terminal sekmesi')
+        self.plus_button.setProperty('accentButton', True)
+        self.plus_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_font = QFont('Segoe UI', 11)
+        btn_font.setBold(True)
+        self.plus_button.setFont(btn_font)
+        self.plus_button.setFixedSize(26, 24)
+        self.plus_button.clicked.connect(lambda checked=False: on_add())
+        self.tabBar().tabMoved.connect(lambda *_: self._reposition_plus())
+
+    def _reposition_plus(self):
+        bar = self.tabBar()
+        count = bar.count()
+        if count > 0:
+            last = bar.tabRect(count - 1)
+            x = min(self.width() - self.plus_button.width() - 4, bar.x() + last.right() + 6)
+            y = bar.y() + max(1, (last.height() - self.plus_button.height()) // 2)
+        else:
+            x, y = 6, 3
+        self.plus_button.move(x, y)
+        self.plus_button.raise_()
+        self.plus_button.show()
+
+    def tabInserted(self, index):
+        super().tabInserted(index)
+        QTimer.singleShot(0, self, self._reposition_plus)
+
+    def tabRemoved(self, index):
+        super().tabRemoved(index)
+        QTimer.singleShot(0, self, self._reposition_plus)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._reposition_plus()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        QTimer.singleShot(0, self, self._reposition_plus)
 
 
 class TerminalTabs(QStackedWidget):
@@ -25,15 +76,8 @@ class TerminalTabs(QStackedWidget):
         root = self.window.root
         tabs = self.pages.get(root)
         if tabs is None:
-            tabs = QTabWidget()
-            tabs.setTabsClosable(True)
-            tabs.setMovable(True)
+            tabs = TerminalTabWidget(self.new_session, self)
             tabs.tabCloseRequested.connect(lambda index: self.close_session(tabs, index))
-            plus = QPushButton('+')
-            plus.setToolTip('Yeni terminal sekmesi')
-            plus.setAccessibleName('Yeni terminal sekmesi')
-            plus.clicked.connect(lambda checked=False: self.new_session())
-            tabs.setCornerWidget(plus, Qt.Corner.TopRightCorner)
             self.pages[root] = tabs
             self.addWidget(tabs)
             self.setCurrentWidget(tabs)

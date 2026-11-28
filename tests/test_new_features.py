@@ -244,6 +244,107 @@ class NewFeaturesTests(unittest.TestCase):
             reloaded = QSettings(str(settings_path), QSettings.Format.IniFormat)
             self.assertEqual(15, int(reloaded.value('font_size', 12)))
 
+    def test_native_highlighter_completion_popup_smart_expand_welcome_and_tree_move(self):
+        from PySide6.QtCore import QSettings
+        from atelier.app.window import Window
+        from atelier.ui.completion_popup import CompletionPopup, item_badge
+
+        glyph, _, kind_label = item_badge({'kind': 3, 'label': 'greet'})
+        self.assertEqual('f', glyph)
+        self.assertEqual('Fonksiyon', kind_label)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            settings = QSettings(str(root / 's.ini'), QSettings.Format.IniFormat)
+            with patch.object(Window, 'read_project_trust', return_value=False):
+                window = Window(root=root, settings=settings)
+            try:
+                self.assertIsInstance(window.editor.popup, CompletionPopup)
+                # Smart selection expansion
+                ed = window.editor
+                ed.setPlainText('def demo():\n    value = obj.method(alpha)\n')
+                c = ed.textCursor()
+                c.setPosition(ed.toPlainText().index('alpha') + 2)
+                ed.setTextCursor(c)
+                ed.expand_selection()
+                self.assertEqual('alpha', ed.textCursor().selectedText())
+                ed.expand_selection()
+                self.assertEqual('(alpha)', ed.textCursor().selectedText())
+                ed.expand_selection()
+                self.assertEqual('obj.method(alpha)', ed.textCursor().selectedText())
+                ed.expand_selection()
+                self.assertEqual('value = obj.method(alpha)', ed.textCursor().selectedText())
+
+                # Welcome view show/hide and tab batch close
+                f1 = root / 'one.py'
+                f2 = root / 'two.py'
+                f3 = root / 'three.py'
+                for f in (f1, f2, f3):
+                    f.write_text('x = 1\n', encoding='utf-8')
+                d1 = window.open_path(f1)
+                window.open_path(f2)
+                window.open_path(f3)
+                window.close_tabs_to_right(window.tabs.indexOf(d1))
+                self.assertNotIn(f2, [d.path for d in window.documents])
+                self.assertNotIn(f3, [d.path for d in window.documents])
+
+                window.show_welcome()
+                self.assertIs(window.editor_stack.currentWidget(), window._welcome_view)
+                window.hide_welcome()
+                self.assertIs(window.editor_stack.currentWidget(), window.tabs)
+
+                # Tree drag-drop move helper
+                dest = root / 'pkg'
+                dest.mkdir()
+                self.assertTrue(window.tree_move_paths([f1], dest))
+                self.assertTrue((dest / 'one.py').is_file())
+                self.assertEqual(dest / 'one.py', d1.path)
+
+                # Ctrl+Shift+L select all occurrences
+                ed.setPlainText('foo = 1\nbar = foo + foo\n')
+                c = ed.textCursor()
+                c.setPosition(1)
+                ed.setTextCursor(c)
+                ed.select_all_occurrences()
+                self.assertEqual(2, len(ed.secondary_cursors))
+                ed.multi_edit('baz')
+                self.assertEqual('baz = 1\nbar = baz + baz\n', ed.toPlainText())
+
+                # Import-comma completion (single-line, parenthesized, and `import a, b`)
+                from atelier.languages.auto_import import detect_import_context
+                self.assertEqual(('from', 'pathlib', {'Path'}), detect_import_context('from pathlib import Path, Pu', 28))
+                self.assertEqual(('from', 'pathlib', {'Path'}), detect_import_context('from pathlib import (Path, Pu)', 29))
+                self.assertEqual(('import', '', {'os'}), detect_import_context('import os, sy', 13))
+                ed.setPlainText('from pathlib import (Path, Pu)\n')
+                ctx_items = window.auto_import.import_context_suggestions(
+                    window.current, ed, ed.toPlainText(), 29, 'Pu', [])
+                self.assertIn('PurePath', [it['label'] for it in ctx_items])
+
+                # Ctrl+Hover identifier span & Help dialogs & 1.0 beta version
+                from atelier.version import APP_VERSION
+                from atelier.ui.help_dialogs import AboutDialog, ShortcutsDialog
+                self.assertEqual('1.0.0-beta.1', APP_VERSION)
+                ed.setPlainText('from pathlib import Path\nvalue = Path("x")\n')
+                pt = ed.cursorRect(ed.textCursor()).center()
+                self.assertIsNone(ed._identifier_span_at(pt))  # `from` is a keyword
+                pos_path = ed.toPlainText().index('Path') + 1
+                c = ed.textCursor()
+                c.setPosition(pos_path)
+                span = ed._identifier_span_at(ed.cursorRect(c).center())
+                self.assertIsNotNone(span)
+                self.assertEqual('Path', ed.toPlainText()[span[0]:span[1]])
+                about = AboutDialog(window)
+                shortcuts = ShortcutsDialog(window)
+                self.assertGreater(shortcuts.tree.topLevelItemCount(), 15)
+                about.deleteLater()
+                shortcuts.deleteLater()
+            finally:
+                for doc in window.documents:
+                    doc.editor.document().setModified(False)
+                window.close()
+                window.deleteLater()
+                self.app.processEvents()
+
     def test_window_menus_toolbar_zoom_goto_line_find_counter_and_wizard_dialog(self):
         from PySide6.QtCore import QSettings
         from atelier.app.window import Window
@@ -256,9 +357,11 @@ class NewFeaturesTests(unittest.TestCase):
                 window = Window(root=root, settings=settings)
             try:
                 menu_titles = [act.text() for act in window.menuBar().actions()]
-                self.assertEqual(['Dosya', 'Düzenle', 'Kod', 'Çalıştır', 'Görünüm'], menu_titles)
+                self.assertEqual(['Dosya', 'Düzenle', 'Kod', 'Çalıştır', 'Görünüm', 'Yardım'], menu_titles)
                 self.assertIn('new_project', window.actions)
                 self.assertIn('goto_line', window.actions)
+                self.assertIn('about', window.actions)
+                self.assertFalse(hasattr(window.current, 'breadcrumb'))
 
                 # Font zoom must not trigger expensive rehighlight
                 initial_size = window.font_size

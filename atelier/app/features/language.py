@@ -26,7 +26,10 @@ class LanguageFeatures:
             doc.synced = None
             if doc.language == 'python':
                 doc.diagnostics = []
+                doc.lsp_diagnostics = []
+                doc.ruff_diagnostics = []
             for editor in doc.editors:
+                editor.inlay_hints = {}
                 editor.popup.hide()
                 editor.signature_popup.hide()
             doc.paint_diagnostics()
@@ -77,6 +80,8 @@ class LanguageFeatures:
         self.lsp.notify('textDocument/didOpen', {'textDocument': {'uri': doc.uri,
                                                                   'languageId': 'python', 'version': doc.version, 'text': doc.synced}})
         self.lsp.pull_diagnostics(doc.uri, doc.version)
+        self.request_inlay_hints(doc)
+        doc.ruff_timer.start()
 
     def sync_document(self, doc):
         doc.timer.stop()
@@ -89,6 +94,72 @@ class LanguageFeatures:
             self.lsp.notify('textDocument/didChange', {'textDocument': {'uri': doc.uri, 'version': doc.version},
                                                        'contentChanges': [{'text': text}]})
             self.lsp.pull_diagnostics(doc.uri, doc.version)
+            self.request_inlay_hints(doc)
+
+    def request_inlay_hints(self, doc):
+        if (not getattr(self, 'inlay_hints_enabled', True) or doc.large_file
+                or doc.language != 'python' or not self.lsp or not self.lsp.initialized):
+            return
+        version = doc.version
+        client = self.lsp
+
+        def receive(result):
+            if self.closing or self.lsp is not client or doc not in self.documents or doc.version != version:
+                return
+            hints_by_line = {}
+            for hint in result or ():
+                if hint.get('kind') != 1:
+                    continue
+                pos = hint.get('position') or {}
+                line = pos.get('line')
+                if line is None:
+                    continue
+                label = hint.get('label', '')
+                if isinstance(label, list):
+                    text = ''.join(part.get('value', '') for part in label if isinstance(part, dict))
+                else:
+                    text = str(label)
+                text = text.strip()
+                if text:
+                    hints_by_line.setdefault(line, []).append(text)
+            for editor in doc.editors:
+                editor.inlay_hints = hints_by_line
+                editor.viewport().update()
+
+        self.lsp.pull_inlay_hints(doc.uri, doc.editor.blockCount(), receive)
+
+    def merge_diagnostics(self, doc):
+        doc.diagnostics = [*doc.lsp_diagnostics, *doc.ruff_diagnostics]
+        doc.paint_diagnostics()
+        self.refresh_problems()
+
+    def queue_ruff_lint(self, doc):
+        if (self.closing or not self.project_trusted or doc not in self.documents
+                or doc.language != 'python' or doc.large_file):
+            return
+        from atelier.runtime.paths import find_tool_binary
+        if not find_tool_binary('ruff'):
+            return
+        if doc.ruff_worker and doc.ruff_worker.isRunning():
+            doc.ruff_worker.requestInterruption()
+        generation = doc.edit_generation
+        path = doc.path or (self.root / 'untitled.py')
+        worker = TaskWorker('ruff_lint', dict(path=str(path), source=doc.editor.toPlainText()), self, 6000)
+        doc.ruff_worker = worker
+
+        def receive(items):
+            if not self.closing and doc in self.documents and not doc.large_file and doc.edit_generation == generation:
+                doc.ruff_diagnostics = items or []
+                self.merge_diagnostics(doc)
+
+        def finished():
+            if doc.ruff_worker is worker:
+                doc.ruff_worker = None
+
+        worker.results.connect(receive)
+        worker.finished.connect(finished)
+        self.track_worker(worker, self.ruff_workers)
+        worker.start()
 
     def diagnostics(self, params):
         for doc in self.documents:
@@ -97,9 +168,8 @@ class LanguageFeatures:
                     return
                 if doc.editor.toPlainText() != doc.synced:
                     return
-                doc.diagnostics = params.get('diagnostics', [])
-                doc.paint_diagnostics()
-                self.refresh_problems()
+                doc.lsp_diagnostics = params.get('diagnostics', [])
+                self.merge_diagnostics(doc)
                 break
 
     def refresh_problems(self):
@@ -220,17 +290,30 @@ class LanguageFeatures:
             before = cursor.block().text().encode(
                 'utf-16-le')[:cursor.positionInBlock() * 2].decode('utf-16-le', 'ignore')
             prefix = re.search(r'\w*$', before).group()
+            source = editor.toPlainText()
+            end = len(source.encode('utf-16-le')[:cursor.position() * 2].decode('utf-16-le'))
+            import_ctx_items = []
+            if doc.language == 'python':
+                from atelier.languages.auto_import import detect_import_context
+                ctx = detect_import_context(source, end)
+                if ctx is not None:
+                    # Filter out stray `import` keyword when ty falls back inside parenthesized imports
+                    items = [
+                        it for it in items
+                        if not (it.get('kind') == 14 and it.get('label') == 'import')
+                        and (not prefix or prefix.lower() in it.get('label', '').lower())
+                    ]
+                    import_ctx_items = self.auto_import.import_context_suggestions(
+                        doc, editor, source, end, prefix, items)
             snippets = []
-            if prefix:
+            if prefix and not import_ctx_items:
                 for key in templates_for(doc.language):
                     if key.startswith(prefix):
                         snippets.append({'label': key, '_snippet': key})
             proposals = self.auto_import.suggestions(doc, editor, before, prefix, items) if doc.language == 'python' else []
-            candidates = [*snippets, *items, *proposals]
+            candidates = [*snippets, *items, *import_ctx_items, *proposals]
             if doc.language == 'python':
                 from atelier.languages.completion import rank_completions
-                source = editor.toPlainText()
-                end = len(source.encode('utf-16-le')[:cursor.position() * 2].decode('utf-16-le'))
                 candidates = rank_completions(candidates, source, end - len(prefix), end)
             for data in candidates[:180]:
                 if data.get('insertTextFormat', 1) == 2:
@@ -264,14 +347,47 @@ class LanguageFeatures:
             self.complete()
 
     def show_completion_popup(self, editor):
+        from PySide6.QtWidgets import QApplication
         popup = editor.popup
         if not popup.count():
             popup.hide()
             return
         popup.setCurrentRow(0)
-        popup.resize(440, min(280, popup.count() * 27 + 12))
-        popup.move(editor.viewport().mapToGlobal(editor.cursorRect().bottomLeft()))
+        width = 480
+        height = min(300, popup.count() * 26 + 10)
+        popup.resize(width, height)
+        pos = editor.viewport().mapToGlobal(editor.cursorRect().bottomLeft())
+        screen = QApplication.screenAt(pos) or QApplication.primaryScreen()
+        if screen:
+            bounds = screen.availableGeometry()
+            x = max(bounds.left(), min(pos.x(), bounds.right() - width))
+            y = pos.y()
+            if y + height > bounds.bottom():
+                above = editor.viewport().mapToGlobal(editor.cursorRect().topLeft()).y() - height
+                y = max(bounds.top(), above)
+            popup.move(x, y)
+        else:
+            popup.move(pos)
+        popup.resolve_callback = self._resolve_completion_item
         popup.show()
+
+    def _resolve_completion_item(self, item, data):
+        if not self.lsp or not self.lsp.initialized:
+            return
+        client = self.lsp
+        payload = {k: v for k, v in data.items() if not k.startswith('_')}
+
+        def received(resolved):
+            if self.closing or self.lsp is not client or not isinstance(resolved, dict):
+                return
+            merged = dict(data)
+            merged.update(resolved)
+            merged['_resolved'] = True
+            item.setData(Qt.ItemDataRole.UserRole, merged)
+            if self.editor and self.editor.popup.isVisible() and self.editor.popup.currentItem() is item:
+                self.editor.popup.doc_card.show_for(self.editor.popup, merged)
+
+        self.lsp.request('completionItem/resolve', payload, received)
 
     def signature(self, doc, editor):
         def receive(result):
@@ -323,11 +439,11 @@ class LanguageFeatures:
                               html.escape(text[:4000]) + '</pre>', editor)
         self.request_at('textDocument/hover', receive, doc, editor, pos)
 
-    def definition(self):
+    def definition(self, position=None):
         def receive(result):
             if target := definition_target(result):
                 self.open_definition(*target)
-        self.request_at('textDocument/definition', receive)
+        self.request_at('textDocument/definition', receive, position=position)
 
     def definition_document(self, path):
         uri = path.as_uri()
@@ -585,6 +701,12 @@ class LanguageFeatures:
                         'command': command['command'], 'arguments': command.get(
                             'arguments', [])}, lambda result: self.apply_workspace_edit(result) if result and (
                         'changes' in result or 'documentChanges' in result) else None)
+        ruff_actions = []
+        for diag in getattr(doc, 'ruff_diagnostics', ()):
+            dline = diag['range']['start']['line']
+            if start.blockNumber() <= dline <= end.blockNumber() and diag.get('_ruff_fix'):
+                fix = diag['_ruff_fix']
+                ruff_actions.append(dict(title=fix['title'], edit={'changes': {doc.uri: fix['edits']}}))
         from atelier.languages.python_tools import missing_imports, import_edits
         word = QTextCursor(cursor)
         word.select(QTextCursor.SelectionType.WordUnderCursor)
@@ -598,16 +720,20 @@ class LanguageFeatures:
                 actions = [dict(title=statement, edit={'changes': {
                     doc.uri: import_edits(doc.editor.toPlainText(), statement)
                 }}) for statement in sorted(statements)]
-                received(actions)
+                received([*actions, *ruff_actions])
                 return
         except (SyntaxError, OSError, ValueError):
             pass
+        if ruff_actions and not self.lsp.initialized:
+            received(ruff_actions)
+            return
         if not self.lsp.initialized:
             self.statusBar().showMessage('Hızlı düzeltmeler için dil sunucusunu başlatın.', 4500)
             return
         self.lsp.request('textDocument/codeAction', {'textDocument': {'uri': doc.uri},
                                                      'range': {'start': {'line': start.blockNumber(), 'character': start.positionInBlock()}, 'end': {'line': end.blockNumber(), 'character': end.positionInBlock()}},
-                                                     'context': {'diagnostics': [diagnostic for diagnostic in doc.diagnostics if start.blockNumber() <= diagnostic['range']['start']['line'] <= end.blockNumber()]}}, received)
+                                                     'context': {'diagnostics': [diagnostic for diagnostic in doc.diagnostics if start.blockNumber() <= diagnostic['range']['start']['line'] <= end.blockNumber()]}},
+                         lambda lsp_actions: received([*(lsp_actions or []), *ruff_actions]))
 
     def run_python_linter(self, tool):
         if not self.require_project_trust():

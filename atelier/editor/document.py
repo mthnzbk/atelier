@@ -1,9 +1,9 @@
 """Shared document state and editor views."""
 import uuid
 from pathlib import Path
-from PySide6.QtCore import QTimer, Qt
+from PySide6.QtCore import QTimer
 from PySide6.QtGui import QColor, QTextCursor, QTextCharFormat
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QSplitter, QLabel, QComboBox, QTextEdit, QSizePolicy
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QSplitter, QLabel, QComboBox, QTextEdit
 from atelier.editor.widget import Editor
 from atelier.languages.validation import LANGUAGES as VALIDATED_LANGUAGES
 from atelier.storage.text_format import TextFormat
@@ -22,6 +22,11 @@ class Document(QWidget):
         self.version = 0
         self.synced = None
         self.diagnostics = []
+        self.lsp_diagnostics = []
+        self.ruff_diagnostics = []
+        self.ruff_worker = None
+        self.ruff_timer = QTimer(self, singleShot=True, interval=450)
+        self.ruff_timer.timeout.connect(lambda: window.queue_ruff_lint(self))
         self.breakpoints = set()
         self.breakpoint_cursors = {}
         self.breakpoint_conditions = {}
@@ -32,12 +37,6 @@ class Document(QWidget):
         self.saved_text = text
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        self.breadcrumb = QLabel()
-        self.breadcrumb.setObjectName('breadcrumb')
-        self.breadcrumb.setTextFormat(Qt.TextFormat.PlainText)
-        self.breadcrumb.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        self.breadcrumb.setFixedHeight(27)
-        layout.addWidget(self.breadcrumb)
         self.external_bar = QWidget()
         external_layout = QHBoxLayout(self.external_bar)
         self.external_label = QLabel('Dosya dışarıda değişti.')
@@ -87,13 +86,7 @@ class Document(QWidget):
         self.update_language()
 
     def update_breadcrumb(self):
-        path = self.path
-        if path and path.is_relative_to(self.window.root):
-            text = '  /  '.join(path.relative_to(self.window.root).parts)
-        else:
-            text = str(path or 'Adsız Python dosyası')
-        self.breadcrumb.setText(text)
-        self.breadcrumb.setToolTip(str(path or ''))
+        return None
 
     def update_language(self):
         from atelier.editor.highlighting import FILE_LANGUAGES
@@ -171,6 +164,8 @@ class Document(QWidget):
         editor.breakpoint_toggled.connect(lambda line: self.window.toggle_breakpoint(self, line))
         editor.quick_fix_requested.connect(self.window.code_actions)
         editor.zoom_requested.connect(self.window.adjust_font_size)
+        editor.definition_clicked.connect(self.window.definition)
+        editor.link_highlight_changed.connect(self.paint_diagnostics)
         editor.cursorPositionChanged.connect(lambda: self.cursor_changed(editor))
         editor.installEventFilter(self.window)
         self.editors.append(editor)
@@ -210,13 +205,18 @@ class Document(QWidget):
             self.breakpoints.clear()
             self.breakpoints.update(anchors)
         self.diagnostics = []
+        self.lsp_diagnostics = []
+        self.ruff_diagnostics = []
         for editor in self.editors:
+            editor.inlay_hints = {}
             editor.popup.hide()
             if editor.signature_popup.isVisible():
                 editor.signature_timer.start()
         if not self.large_file:
             self.timer.start()
             self.markdown_timer.start()
+            if self.language == 'python':
+                self.ruff_timer.start()
             if self.language in VALIDATED_LANGUAGES:
                 self.validation_timer.start()
         self.diagnostics_timer.start()
@@ -228,11 +228,15 @@ class Document(QWidget):
         self.completion_timer.stop()
         self.markdown_timer.stop()
         self.validation_timer.stop()
+        self.ruff_timer.stop()
         if self.synced is not None and self.window.lsp and self.window.lsp.initialized:
             self.window.lsp.notify('textDocument/didClose', {'textDocument': {'uri': self.uri}})
         self.synced = None
         self.diagnostics = []
+        self.lsp_diagnostics = []
+        self.ruff_diagnostics = []
         for editor in self.editors:
+            editor.inlay_hints = {}
             editor.large_file = True
             editor.highlighter.setDocument(None)
             editor.structure.enabled = False
@@ -307,6 +311,38 @@ class Document(QWidget):
                         bracket.cursor.setPosition(pos + 1, QTextCursor.MoveMode.KeepAnchor)
                         bracket.format.setBackground(match_bg)
                         selections.append(bracket)
+                # Soft occurrence highlighting for the identifier under cursor
+                word_cursor = QTextCursor(editor.textCursor())
+                if not word_cursor.hasSelection():
+                    word_cursor.select(QTextCursor.SelectionType.WordUnderCursor)
+                word = word_cursor.selectedText()
+                if len(word) >= 2 and word.isidentifier():
+                    import keyword
+                    import re
+                    if not keyword.iskeyword(word):
+                        doc_text = editor.toPlainText()
+                        if len(doc_text) <= 200_000:
+                            occ_bg = QColor('#22324d' if self.window.theme == 'Gece' else '#dfe9ff')
+                            pat = re.compile(r'\b' + re.escape(word) + r'\b')
+                            matches = list(pat.finditer(doc_text))
+                            if 1 < len(matches) <= 150:
+                                for m in matches:
+                                    occ = QTextEdit.ExtraSelection()
+                                    occ.cursor = QTextCursor(editor.document())
+                                    occ.cursor.setPosition(m.start())
+                                    occ.cursor.setPosition(m.end(), QTextCursor.MoveMode.KeepAnchor)
+                                    occ.format.setBackground(occ_bg)
+                                    selections.append(occ)
+                # PyCharm-style Ctrl+Hover clickable definition link highlight
+                if editor.ctrl_link_span:
+                    l_start, l_end = editor.ctrl_link_span
+                    link = QTextEdit.ExtraSelection()
+                    link.cursor = QTextCursor(editor.document())
+                    link.cursor.setPosition(l_start)
+                    link.cursor.setPosition(l_end, QTextCursor.MoveMode.KeepAnchor)
+                    link.format.setForeground(QColor('#7aa2f7' if self.window.theme == 'Gece' else '#2563eb'))
+                    link.format.setFontUnderline(True)
+                    selections.append(link)
             editor.diagnostic_lines.clear()
             for diagnostic in self.diagnostics:
                 region = diagnostic['range']
