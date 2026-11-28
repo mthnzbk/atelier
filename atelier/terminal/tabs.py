@@ -2,6 +2,7 @@
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QLabel, QStackedWidget, QTabWidget, QToolButton
+from atelier.i18n import tr
 
 
 class TerminalTabWidget(QTabWidget):
@@ -13,8 +14,8 @@ class TerminalTabWidget(QTabWidget):
         self.setMovable(True)
         self.plus_button = QToolButton(self)
         self.plus_button.setText('+')
-        self.plus_button.setToolTip('Yeni terminal sekmesi')
-        self.plus_button.setAccessibleName('Yeni terminal sekmesi')
+        self.plus_button.setToolTip(tr('Yeni terminal sekmesi'))
+        self.plus_button.setAccessibleName(tr('Yeni terminal sekmesi'))
         self.plus_button.setProperty('accentButton', True)
         self.plus_button.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_font = QFont('Segoe UI', 11)
@@ -59,7 +60,7 @@ class TerminalTabs(QStackedWidget):
         super().__init__(window)
         self.window = window
         self.pages = {}
-        self.restricted = QLabel('Terminali kullanmak için projeye güven verin.')
+        self.restricted = QLabel(tr('Terminali kullanmak için projeye güven verin.'))
         self.restricted.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.addWidget(self.restricted)
 
@@ -117,8 +118,8 @@ class TerminalTabs(QStackedWidget):
         if session is None:
             return
         if confirm and session.ready and not session.prompt_idle:
-            answer = QMessageBox.question(self, 'Terminali kapat',
-                                          'Bu terminal oturumu kapatılsın mı?',
+            answer = QMessageBox.question(self, tr('Terminali kapat'),
+                                          tr('Bu terminal oturumu kapatılsın mı?'),
                                           QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
                                           QMessageBox.StandardButton.Cancel)
             if answer != QMessageBox.StandardButton.Yes:

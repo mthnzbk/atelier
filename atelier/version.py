@@ -1,3 +1,3 @@
-APP_VERSION = '1.0.0-beta.1'
+APP_VERSION = '1.0.0-beta.2'
 APP_STAGE = 'Test Sürümü'
-NUMERIC_VERSION = '1.0.0.0'
+NUMERIC_VERSION = '1.0.0.2'

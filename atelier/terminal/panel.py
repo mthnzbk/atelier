@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 from atelier.runtime.paths import worker_command
 from atelier.ui.icons import for_text
+from atelier.i18n import tr
 from PySide6.QtCore import Qt, QProcess, QTimer, Signal
 from PySide6.QtGui import QColor, QKeySequence, QPainter, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QTextEdit, QVBoxLayout, QWidget
@@ -187,13 +188,14 @@ class TerminalPanel(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         toolbar = QHBoxLayout()
-        self.label = QLabel('Kalıcı proje terminali · komutlar ve etkileşimli Python')
+        self.label = QLabel(tr('Kalıcı proje terminali · komutlar ve etkileşimli Python'))
         toolbar.addWidget(self.label, 1)
         for text, callback in [('Yeniden başlat', self.restart), ('Ctrl+C', lambda: self.send_input('\x03')),
                                ('Temizle', self.clear), ('Durdur', self.shutdown)]:
-            button = QPushButton(text)
+            button = QPushButton(tr(text))
             button.setIcon(for_text(text))
             button.setProperty('materialButton', True)
+            button.setProperty('materialIconKey', text)
             button.clicked.connect(lambda checked=False, fn=callback: fn())
             toolbar.addWidget(button)
         layout.addLayout(toolbar)

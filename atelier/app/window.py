@@ -14,6 +14,7 @@ from atelier.runtime.paths import asset_path
 from atelier.projects.settings import ProjectSettings
 from atelier.projects.recent import RecentProjects
 from atelier.version import APP_STAGE, APP_VERSION
+from atelier.i18n import install_language, tr
 from atelier.editor.document import Document
 
 
@@ -39,6 +40,8 @@ class Window(PresentationFeatures, LanguageFeatures, FilesFeatures, ProjectsFeat
         from atelier.ui.dialog_style import install_dialog_style
         install_dialog_style()
         self.settings = settings or QSettings('Atelier', 'PythonEditor')
+        self.language_pref = self.settings.value('language', 'auto', type=str) or 'auto'
+        self.active_language = install_language(QApplication.instance(), self.language_pref)
         self.project_profiles = ProjectSettings(self.settings)
         self.recent_projects = RecentProjects(self.settings)
         self.project_loaded = False
@@ -103,7 +106,7 @@ class Window(PresentationFeatures, LanguageFeatures, FilesFeatures, ProjectsFeat
         self.navigation_index = -1
         self.file_monitor = FileMonitor(self)
         self.file_monitor.changed.connect(self.external_changed)
-        self.setWindowTitle(f'Atelier · Python Studio {APP_VERSION} ({APP_STAGE})')
+        self.setWindowTitle(f'Atelier · Python Studio {APP_VERSION} ({tr(APP_STAGE)})')
         logo = asset_path('atelier-logo.png')
         if logo.exists():
             self.setWindowIcon(QIcon(str(logo)))

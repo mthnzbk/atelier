@@ -4,6 +4,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter
 from PySide6.QtWidgets import (
     QApplication, QFrame, QLabel, QListWidget, QStyle, QStyledItemDelegate, QVBoxLayout,
 )
+from atelier.i18n import tr
 
 
 # LSP CompletionItemKind -> (short badge glyph, dark-theme color, light-theme color, Turkish label)
@@ -31,16 +32,16 @@ def item_badge(data, light=False):
     if not isinstance(data, dict):
         return '·', '#8896ad', ''
     if data.get('_snippet'):
-        return 'S', ('#059669' if light else '#34d399'), 'Şablon'
+        return 'S', ('#059669' if light else '#34d399'), tr('Şablon')
     if data.get('_html'):
         return '<>', ('#be123c' if light else '#f7768e'), 'HTML'
     if data.get('_import_module') or data.get('additionalTextEdits'):
         kind = data.get('kind')
         glyph, dark_c, light_c, name = KIND_BADGES.get(kind, ('I', '#34d399', '#059669', 'Import'))
-        return glyph, (light_c if light else dark_c), name + ' (otomatik import)'
+        return glyph, (light_c if light else dark_c), tr(name) + ' ' + tr('(otomatik import)')
     kind = data.get('kind')
     glyph, dark_c, light_c, name = KIND_BADGES.get(kind, ('·', '#8896ad', '#64748b', ''))
-    return glyph, (light_c if light else dark_c), name
+    return glyph, (light_c if light else dark_c), tr(name) if name else ''
 
 
 def extract_documentation(data):

@@ -52,9 +52,11 @@ def entry_script():
 
 def compiler_command(output, compiler="msvc"):
     assets = PROJECT_ROOT / "atelier" / "assets"
+    translations = PROJECT_ROOT / "atelier" / "translations"
     command = [
         sys.executable, "-m", "nuitka",
         "--mode=standalone",
+        "--assume-yes-for-downloads",
         "--enable-plugin=pyside6",
         "--include-qt-plugins=sensible,imageformats,iconengines",
         "--noinclude-custom-mode=pygments:bytecode",
@@ -62,9 +64,10 @@ def compiler_command(output, compiler="msvc"):
         "--include-package=markdown.extensions",
         "--include-distribution-metadata=Markdown",
         f"--include-data-dir={assets}=atelier/assets",
+        f"--include-data-dir={translations}=atelier/translations",
     ]
     if is_windows():
-        toolchain = ["--mingw64", "--assume-yes-for-downloads"] if compiler == "mingw64" else ["--msvc=latest"]
+        toolchain = ["--mingw64"] if compiler == "mingw64" else ["--msvc=latest"]
         command.extend([
             f"--windows-icon-from-ico={output / 'atelier.ico'}",
             "--windows-console-mode=disable",
@@ -73,10 +76,6 @@ def compiler_command(output, compiler="msvc"):
             "--file-description=Atelier Python Studio",
             f"--file-version={NUMERIC_VERSION}",
             f"--product-version={NUMERIC_VERSION}",
-        ])
-    else:
-        command.extend([
-            "--assume-yes-for-downloads",
         ])
     command.extend([
         f"--output-filename={exe_name()}",

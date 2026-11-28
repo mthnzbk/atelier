@@ -5,6 +5,7 @@ from pathlib import Path
 from PySide6.QtCore import QProcess, QTimer, Qt
 from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QLabel, QFileDialog, QDialog, QDialogButtonBox, QFormLayout, QMessageBox
 from atelier.projects.environments import PYTHON_MISSING, select_project_python, valid_python_path
+from atelier.i18n import tr
 
 
 class ProjectsFeatures:
@@ -20,15 +21,15 @@ class ProjectsFeatures:
 
     def show_project_trust(self):
         decision = QMessageBox(self)
-        decision.setWindowTitle('Proje güveni')
+        decision.setWindowTitle(tr('Proje güveni'))
         decision.setTextFormat(Qt.TextFormat.PlainText)
         decision.setText(str(self.root))
-        explanation = 'Güven verirseniz Atelier bu projede Python, Git ve terminal süreçlerini çalıştırabilir.'
+        explanation = tr('Güven verirseniz Atelier bu projede Python, Git ve terminal süreçlerini çalıştırabilir.')
         if self.project_trusted:
-            explanation += '\n\nKısıtlı moda geçerseniz bu projenin açık terminal oturumları kapanır.'
+            explanation += '\n\n' + tr('Kısıtlı moda geçerseniz bu projenin açık terminal oturumları kapanır.')
         decision.setInformativeText(explanation)
-        trust = decision.addButton('Güven ver', QMessageBox.ButtonRole.AcceptRole)
-        restrict = decision.addButton('Kısıtlı aç', QMessageBox.ButtonRole.DestructiveRole)
+        trust = decision.addButton(tr('Güven ver'), QMessageBox.ButtonRole.AcceptRole)
+        restrict = decision.addButton(tr('Kısıtlı aç'), QMessageBox.ButtonRole.DestructiveRole)
         cancel = decision.addButton(QMessageBox.StandardButton.Cancel)
         decision.setDefaultButton(cancel if self.project_trusted else restrict)
         decision.exec()
@@ -38,8 +39,8 @@ class ProjectsFeatures:
             self.set_project_trust(False)
 
     def update_trust_ui(self):
-        self.trust_button.setText('Güvenilir' if self.project_trusted else 'Kısıtlı')
-        self.trust_button.setToolTip('Proje güveni')
+        self.trust_button.setText(tr('Güvenilir') if self.project_trusted else tr('Kısıtlı'))
+        self.trust_button.setToolTip(tr('Proje güveni'))
         self.terminal_tabs.show_project()
 
     def stop_project_processes(self):

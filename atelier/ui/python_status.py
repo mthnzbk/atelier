@@ -3,13 +3,14 @@ from PySide6.QtCore import QProcess, QTimer
 from PySide6.QtWidgets import QDialog, QFormLayout, QHBoxLayout, QLineEdit, QPlainTextEdit, QVBoxLayout
 
 from atelier.projects.environments import clean_environment, python_selection_details
+from atelier.i18n import tr
 
 
 class PythonStatusDialog(QDialog):
     def __init__(self, window):
         super().__init__(window)
         self.window = window
-        self.setWindowTitle('Python durumu')
+        self.setWindowTitle(tr('Python durumu'))
         self.resize(700, 350)
         layout = QVBoxLayout(self)
         form = QFormLayout()
@@ -17,10 +18,10 @@ class PythonStatusDialog(QDialog):
         self.fields = {}
         for name in ('Yorumlayıcı', 'Python sürümü', 'Seçim nedeni', 'Dil sunucusu'):
             field = QLineEdit(readOnly=True)
-            form.addRow(name, field)
+            form.addRow(tr(name), field)
             self.fields[name] = field
         self.details = QPlainTextEdit(readOnly=True)
-        self.details.setPlaceholderText('Ortam ve dil sunucusu ayrıntıları')
+        self.details.setPlaceholderText(tr('Ortam ve dil sunucusu ayrıntıları'))
         layout.addWidget(self.details)
         buttons = QHBoxLayout()
         layout.addLayout(buttons)

@@ -11,6 +11,7 @@ from atelier.languages.validation import LANGUAGES as VALIDATED_LANGUAGES
 from atelier.languages.formatting import LANGUAGES as WEB_FORMAT_LANGUAGES
 from atelier.runtime.tasks import TaskWorker
 from atelier.languages.locations import definition_target, uri_path
+from atelier.i18n import tr
 
 
 class LanguageFeatures:
@@ -40,19 +41,19 @@ class LanguageFeatures:
         self.lsp.diagnostics.connect(self.diagnostics)
         if not self.project_trusted:
             self.python_label.setText('Python')
-            self.python_label.setToolTip('Proje güveni gerekli')
-            self.lsp_label.setText('● LSP kısıtlı')
+            self.python_label.setToolTip(tr('Proje güveni gerekli'))
+            self.lsp_label.setText(tr('● LSP kısıtlı'))
             self.python_status_changed.emit()
             return
         if not self.interpreter:
             from atelier.projects.environments import PYTHON_MISSING
-            self.python_label.setText('Python bulunamadı')
+            self.python_label.setText(tr('Python bulunamadı'))
             self.python_label.setToolTip(PYTHON_MISSING)
-            self.lsp_label.setText('● LSP kapalı')
+            self.lsp_label.setText(tr('● LSP kapalı'))
             self.statusBar().showMessage(PYTHON_MISSING, 8000)
             self.python_status_changed.emit()
             return
-        self.lsp_label.setText('● LSP başlatılıyor')
+        self.lsp_label.setText(tr('● LSP başlatılıyor'))
         self.lsp.start_server()
         self.python_label.setText('Python · ' + Path(self.interpreter).parent.name)
         self.python_label.setToolTip(self.interpreter)
@@ -60,10 +61,10 @@ class LanguageFeatures:
 
     def lsp_status(self, text):
         if text == 'LSP hazır':
-            self.lsp_label.setText('● LSP hazır')
+            self.lsp_label.setText(tr('● LSP hazır'))
         elif 'durdu' in text or 'başlatılamadı' in text:
-            self.lsp_label.setText('● LSP bağlantısı yok')
-        self.statusBar().showMessage(text, 8000)
+            self.lsp_label.setText(tr('● LSP bağlantısı yok'))
+        self.statusBar().showMessage(tr(text), 8000)
         self.python_status_changed.emit()
 
     def lsp_ready(self):
@@ -188,7 +189,7 @@ class LanguageFeatures:
                         diagnostic['message']}")
                 item.setData(Qt.ItemDataRole.UserRole, (doc.uri, pos))
                 self.problems.addItem(item)
-        self.bottom.setTabText(0, f'Sorunlar · {self.problems.count()}')
+        self.bottom.setTabText(0, f'{tr("Sorunlar")} · {self.problems.count()}')
 
     def queue_validation(self, doc):
         if doc in self.documents and doc.language in VALIDATED_LANGUAGES and not doc.large_file:

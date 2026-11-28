@@ -14,6 +14,7 @@ from atelier.ui.palette import CommandPalette
 from atelier.languages.validation import LANGUAGES as VALIDATED_LANGUAGES
 from atelier.languages.formatting import LANGUAGES as WEB_FORMAT_LANGUAGES
 from atelier.ui.icons import icon, for_text
+from atelier.i18n import tr
 
 
 class EditorTabBar(QTabBar):
@@ -86,18 +87,18 @@ class PresentationFeatures:
         self.main_split.setSizes([260, 1180])
         layout.addWidget(self.main_split)
         self.setCentralWidget(central)
-        self.lsp_label = QLabel('● LSP başlatılıyor')
-        self.position_label = QLabel('Satır 1, Sütun 1')
+        self.lsp_label = QLabel(tr('● LSP başlatılıyor'))
+        self.position_label = QLabel(tr('Satır 1, Sütun 1'))
         self.python_label = QPushButton()
         self.python_label.setFlat(True)
         self.python_label.clicked.connect(self.show_python_status)
         self.trust_button = QPushButton()
-        self.trust_button.setAccessibleName('Proje güveni')
+        self.trust_button.setAccessibleName(tr('Proje güveni'))
         self.trust_button.setFlat(True)
         self.trust_button.clicked.connect(self.show_project_trust)
         self.format_button = QToolButton()
         self.format_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-        self.format_button.setAccessibleName('Dosya kodlaması ve satır sonu')
+        self.format_button.setAccessibleName(tr('Dosya kodlaması ve satır sonu'))
         self.format_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         format_menu = QMenu(self.format_button)
         format_menu.aboutToShow.connect(self.populate_file_format_menu)
@@ -126,7 +127,7 @@ class PresentationFeatures:
         filter_row = QWidget()
         fl = QHBoxLayout(filter_row)
         fl.setContentsMargins(6, 6, 6, 4)
-        self.tree_filter = QLineEdit(placeholderText='Dosya filtrele…')
+        self.tree_filter = QLineEdit(placeholderText=tr('Dosya filtrele…'))
         self.tree_filter.setClearButtonEnabled(True)
         self.tree_filter.textChanged.connect(self.filter_tree)
         fl.addWidget(self.tree_filter)
@@ -145,7 +146,7 @@ class PresentationFeatures:
         self.tree.doubleClicked.connect(lambda index: self.open_path(
             self.fs.filePath(index)) if self.fs.isDir(index) is False else None)
         box.addWidget(self.tree)
-        self.sidebar.addTab(explorer, 'Dosyalar')
+        self.sidebar.addTab(explorer, tr('Dosyalar'))
 
     def filter_tree(self, text):
         pattern = text.strip()
@@ -159,13 +160,13 @@ class PresentationFeatures:
     def build_search_tab(self):
         search = QWidget()
         sb = QVBoxLayout(search)
-        self.project_query = QLineEdit(placeholderText='Projede ara…')
+        self.project_query = QLineEdit(placeholderText=tr('Projede ara…'))
         self.project_query.returnPressed.connect(self.search_project)
-        self.project_replace = QLineEdit(placeholderText='Yeni metin…')
-        self.project_case = QCheckBox('Büyük/küçük harf duyarlı')
-        self.project_regex = QCheckBox('Regex')
-        self.project_whole = QCheckBox('Tam kelime')
-        self.project_globs = QLineEdit(placeholderText='Dosya filtresi: *.py, src/*.md')
+        self.project_replace = QLineEdit(placeholderText=tr('Yeni metin…'))
+        self.project_case = QCheckBox(tr('Büyük/küçük harf duyarlı'))
+        self.project_regex = QCheckBox(tr('Regex'))
+        self.project_whole = QCheckBox(tr('Tam kelime'))
+        self.project_globs = QLineEdit(placeholderText=tr('Dosya filtresi: *.py, src/*.md'))
         sb.addWidget(self.project_query)
         sb.addWidget(self.project_replace)
         sb.addWidget(self.project_case)
@@ -177,12 +178,12 @@ class PresentationFeatures:
         self.button(row, 'Durdur', self.cancel_search)
         self.button(row, 'Tümünü değiştir…', self.replace_project)
         sb.addLayout(row)
-        self.search_label = QLabel('UTF-8 metin dosyalarında arar')
+        self.search_label = QLabel(tr('UTF-8 metin dosyalarında arar'))
         sb.addWidget(self.search_label)
         self.search_results = QListWidget()
         self.search_results.itemClicked.connect(self.open_search_result)
         sb.addWidget(self.search_results)
-        self.sidebar.addTab(search, 'Arama')
+        self.sidebar.addTab(search, tr('Arama'))
 
     def build_git_tab(self):
         self.git_list = QListWidget()
@@ -197,7 +198,7 @@ class PresentationFeatures:
             row = QHBoxLayout()
             row.setSpacing(4)
             for label, callback in entries:
-                btn = QPushButton(label)
+                btn = QPushButton(tr(label))
                 btn.setProperty('compactButton', True)
                 btn.clicked.connect(lambda checked=False, fn=callback: fn())
                 row.addWidget(btn)
@@ -206,17 +207,17 @@ class PresentationFeatures:
         remote_row.setSpacing(4)
         for label, callback in [('Pull…', lambda: self.git_remote('pull')),
                                 ('Push…', lambda: self.git_remote('push'))]:
-            btn = QPushButton(label)
+            btn = QPushButton(tr(label))
             btn.setProperty('compactButton', True)
             btn.clicked.connect(lambda checked=False, fn=callback: fn())
             remote_row.addWidget(btn)
         git_layout.addLayout(remote_row)
-        legend = QLabel('Gri: yeni · Sarı: değişti · Yeşil: hazır · Kırmızı: çakışma')
+        legend = QLabel(tr('Gri: yeni · Sarı: değişti · Yeşil: hazır · Kırmızı: çakışma'))
         legend.setWordWrap(True)
         legend.setStyleSheet('font-size: 11px;')
         git_layout.addWidget(legend)
         git_layout.addWidget(self.git_list, 1)
-        self.sidebar.addTab(git_page, 'Git')
+        self.sidebar.addTab(git_page, tr('Git'))
 
     def build_editor_area(self):
         editor_area = QWidget()
@@ -228,12 +229,12 @@ class PresentationFeatures:
         fb = QHBoxLayout(self.find_bar)
         fb.setContentsMargins(8, 4, 8, 4)
         fb.setSpacing(5)
-        self.find_text = QLineEdit(placeholderText='Dosyada ara')
-        self.replace_text = QLineEdit(placeholderText='Yeni metin')
+        self.find_text = QLineEdit(placeholderText=tr('Dosyada ara'))
+        self.replace_text = QLineEdit(placeholderText=tr('Yeni metin'))
         self.find_case = QCheckBox('Aa')
         self.find_regex = QCheckBox('.*')
-        self.find_regex.setToolTip('Düzenli ifade')
-        self.find_whole = QCheckBox('Kelime')
+        self.find_regex.setToolTip(tr('Düzenli ifade'))
+        self.find_whole = QCheckBox(tr('Kelime'))
         self.find_count = QLabel('')
         self.find_count.setObjectName('badge')
         fb.addWidget(self.find_text, 2)
@@ -293,14 +294,14 @@ class PresentationFeatures:
             return
         doc = self.tabs.widget(index)
         menu = QMenu(self)
-        menu.addAction('Sekmeyi kapat', lambda: self.close_tab(index))
-        menu.addAction('Diğer sekmeleri kapat', lambda: self.close_other_tabs(index))
-        menu.addAction('Sağdaki sekmeleri kapat', lambda: self.close_tabs_to_right(index))
-        menu.addAction('Tüm sekmeleri kapat', self.close_all_tabs)
+        menu.addAction(tr('Sekmeyi kapat'), lambda: self.close_tab(index))
+        menu.addAction(tr('Diğer sekmeleri kapat'), lambda: self.close_other_tabs(index))
+        menu.addAction(tr('Sağdaki sekmeleri kapat'), lambda: self.close_tabs_to_right(index))
+        menu.addAction(tr('Tüm sekmeleri kapat'), self.close_all_tabs)
         if getattr(doc, 'path', None):
             menu.addSeparator()
-            menu.addAction('Dosya yolunu kopyala', lambda: QApplication.clipboard().setText(str(doc.path)))
-            menu.addAction('Dosya gezgininde göster', lambda: self.reveal_in_explorer(doc.path))
+            menu.addAction(tr('Dosya yolunu kopyala'), lambda: QApplication.clipboard().setText(str(doc.path)))
+            menu.addAction(tr('Dosya gezgininde göster'), lambda: self.reveal_in_explorer(doc.path))
         menu.exec(bar.mapToGlobal(position))
         menu.deleteLater()
 
@@ -308,14 +309,14 @@ class PresentationFeatures:
         self.bottom = QTabWidget()
         self.problems = QListWidget()
         self.problems.itemClicked.connect(self.goto_problem)
-        self.bottom.addTab(self.problems, 'Sorunlar')
+        self.bottom.addTab(self.problems, tr('Sorunlar'))
         self.build_output_tab()
         self.build_debug_tab()
         self.diff = QPlainTextEdit(readOnly=True)
-        self.bottom.addTab(self.diff, 'Git farkı')
+        self.bottom.addTab(self.diff, tr('Git farkı'))
         from atelier.terminal.tabs import TerminalTabs
         self.terminal_tabs = TerminalTabs(self)
-        self.bottom.addTab(self.terminal_tabs, 'Terminal')
+        self.bottom.addTab(self.terminal_tabs, tr('Terminal'))
         self.build_navigation_tab()
 
     def build_output_tab(self):
@@ -328,13 +329,13 @@ class PresentationFeatures:
         self.output.setMaximumBlockCount(20000)
         ob.addWidget(self.output)
         input_row = QHBoxLayout()
-        self.stdin = QLineEdit(placeholderText='Çalışan programa girdi gönder (Enter)')
+        self.stdin = QLineEdit(placeholderText=tr('Çalışan programa girdi gönder (Enter)'))
         self.stdin.returnPressed.connect(self.send_stdin)
         input_row.addWidget(self.stdin)
         self.button(input_row, 'Gönder', self.send_stdin)
         self.button(input_row, 'Temizle', self.output.clear)
         ob.addLayout(input_row)
-        self.bottom.addTab(output_page, 'Çıktı')
+        self.bottom.addTab(output_page, tr('Çıktı'))
 
     def build_debug_tab(self):
         debug_container = QWidget()
@@ -345,7 +346,7 @@ class PresentationFeatures:
         self.stack_list = QListWidget()
         self.stack_list.itemClicked.connect(self.select_frame)
         self.variables_tree = QTreeWidget()
-        self.variables_tree.setHeaderLabels(['Değişken', 'Değer', 'Tür'])
+        self.variables_tree.setHeaderLabels([tr('Değişken'), tr('Değer'), tr('Tür')])
         self.variables_tree.itemExpanded.connect(self.expand_variable)
         self.variables_tree.itemDoubleClicked.connect(self.edit_variable)
         debug_page.addWidget(self.stack_list)
@@ -356,40 +357,40 @@ class PresentationFeatures:
         watch_layout.setContentsMargins(2, 2, 2, 2)
         watch_layout.setSpacing(4)
         self.watch_tree = QTreeWidget()
-        self.watch_tree.setHeaderLabels(['İfade', 'Değer'])
+        self.watch_tree.setHeaderLabels([tr('İfade'), tr('Değer')])
         self.watch_tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.watch_tree.customContextMenuRequested.connect(lambda _: self.remove_watch())
         watch_layout.addWidget(self.watch_tree, 1)
         watch_input_row = QHBoxLayout()
         watch_input_row.setSpacing(4)
-        self.watch_input = QLineEdit(placeholderText='İfade izle (ör. len(items))')
+        self.watch_input = QLineEdit(placeholderText=tr('İfade izle (ör. len(items))'))
         self.watch_input.returnPressed.connect(self.add_watch)
         watch_input_row.addWidget(self.watch_input, 1)
         self.button(watch_input_row, 'İzle', self.add_watch).setProperty('compactButton', True)
         self.button(watch_input_row, 'Kaldır', self.remove_watch).setProperty('compactButton', True)
         watch_layout.addLayout(watch_input_row)
-        right_tabs.addTab(watch_page, 'İzleme')
+        right_tabs.addTab(watch_page, tr('İzleme'))
         console_box = QWidget()
         console_layout = QVBoxLayout(console_box)
         console_layout.setContentsMargins(2, 2, 2, 2)
         console_layout.setSpacing(4)
         self.debug_console_output = QPlainTextEdit(readOnly=True)
-        self.debug_console_output.setPlaceholderText('Duraklatılmışken Python ifadesi değerlendirin')
-        self.debug_console_input = QLineEdit(placeholderText='>>> İfade yazıp Enter’a basın')
+        self.debug_console_output.setPlaceholderText(tr('Duraklatılmışken Python ifadesi değerlendirin'))
+        self.debug_console_input = QLineEdit(placeholderText=tr('>>> İfade yazıp Enter’a basın'))
         self.debug_console_input.returnPressed.connect(self.eval_debug_console)
         console_layout.addWidget(self.debug_console_output, 1)
         console_layout.addWidget(self.debug_console_input)
-        right_tabs.addTab(console_box, 'Konsol')
+        right_tabs.addTab(console_box, tr('Konsol'))
         debug_page.addWidget(right_tabs)
         debug_page.setSizes([240, 420, 360])
         debug_layout.addWidget(debug_page, 1)
         controls = QHBoxLayout()
         controls.setSpacing(6)
-        self.debug_just_my_code_check = QCheckBox('Yalnızca kendi kodum')
+        self.debug_just_my_code_check = QCheckBox(tr('Yalnızca kendi kodum'))
         self.debug_just_my_code_check.setChecked(self.debug_just_my_code)
         self.debug_just_my_code_check.toggled.connect(self.set_debug_just_my_code)
         controls.addWidget(self.debug_just_my_code_check)
-        self.debug_raised_check = QCheckBox('Tüm istisnalarda dur')
+        self.debug_raised_check = QCheckBox(tr('Tüm istisnalarda dur'))
         self.debug_raised_check.setChecked(self.debug_catch_raised)
         self.debug_raised_check.toggled.connect(self.set_debug_catch_raised)
         controls.addWidget(self.debug_raised_check)
@@ -397,12 +398,12 @@ class PresentationFeatures:
         self.button(controls, 'Koşullu nokta…', self.edit_breakpoint_condition).setProperty('compactButton', True)
         self.button(controls, 'Kesme noktaları…', self.show_breakpoints).setProperty('compactButton', True)
         debug_layout.addLayout(controls)
-        self.bottom.addTab(debug_container, 'Debugger')
+        self.bottom.addTab(debug_container, tr('Debugger'))
 
     def build_navigation_tab(self):
         navigation = QWidget()
         navigation_layout = QVBoxLayout(navigation)
-        self.navigation_filter = QLineEdit(placeholderText='Sembol veya konum filtrele…')
+        self.navigation_filter = QLineEdit(placeholderText=tr('Sembol veya konum filtrele…'))
         self.navigation_results = QListWidget()
         self.navigation_results.itemClicked.connect(self.open_navigation_result)
         self.navigation_filter.textChanged.connect(
@@ -413,31 +414,32 @@ class PresentationFeatures:
         navigation_layout.addWidget(self.navigation_filter)
         navigation_layout.addWidget(self.navigation_results)
         self.navigation_panel = navigation
-        self.bottom.addTab(navigation, 'Kod gezinmesi')
+        self.bottom.addTab(navigation, tr('Kod gezinmesi'))
 
     def theme_icon_color(self):
         return '#3558d6' if self.theme == 'Açık' else '#7aa2f7'
 
     def button(self, layout, text, callback):
-        button = QPushButton(text)
+        button = QPushButton(tr(text))
         button.setIcon(for_text(text, self.theme_icon_color()))
         button.setProperty('materialButton', True)
+        button.setProperty('materialIconKey', text)
         button.clicked.connect(lambda checked=False: callback())
         layout.addWidget(button)
         return button
 
     def build_actions(self):
-        file_menu = self.menuBar().addMenu('Dosya')
-        edit_menu = self.menuBar().addMenu('Düzenle')
-        code_menu = self.menuBar().addMenu('Kod')
-        run_menu = self.menuBar().addMenu('Çalıştır')
-        view_menu = self.menuBar().addMenu('Görünüm')
-        help_menu = self.menuBar().addMenu('Yardım')
+        file_menu = self.menuBar().addMenu(tr('Dosya'))
+        edit_menu = self.menuBar().addMenu(tr('Düzenle'))
+        code_menu = self.menuBar().addMenu(tr('Kod'))
+        run_menu = self.menuBar().addMenu(tr('Çalıştır'))
+        view_menu = self.menuBar().addMenu(tr('Görünüm'))
+        help_menu = self.menuBar().addMenu(tr('Yardım'))
         self.actions = {}
         icon_color = self.theme_icon_color()
 
         def action(key, label, shortcut, callback, menu, checkable=False):
-            a = QAction(label, self)
+            a = QAction(tr(label), self)
             a.setIcon(icon(key, icon_color))
             if shortcut:
                 a.setShortcut(shortcut)
@@ -464,7 +466,7 @@ class PresentationFeatures:
         action('save_all', 'Tümünü kaydet', 'Ctrl+Alt+S', self.save_all, file_menu)
         action('close', 'Sekmeyi kapat', 'Ctrl+W', lambda: self.close_tab(self.tabs.currentIndex()), file_menu)
         file_menu.addSeparator()
-        project_sub = file_menu.addMenu('Proje ve Oturum')
+        project_sub = file_menu.addMenu(tr('Proje ve Oturum'))
         action('project_settings', 'Proje ayarları…', '', self.project_preferences, project_sub)
         action('project_config', 'Paylaşılabilir proje ayarları (atelier.toml)…', '', self.open_project_config, project_sub)
         action('project_trust', 'Proje güveni…', '', self.show_project_trust, project_sub)
@@ -493,7 +495,7 @@ class PresentationFeatures:
                lambda: self.editor.select_all_occurrences() if self.editor else None, edit_menu)
         action('expand_selection', 'Seçimi genişlet', 'Alt+Shift+Right',
                lambda: self.editor.expand_selection() if self.editor else None, edit_menu)
-        lines_sub = edit_menu.addMenu('Satır İşlemleri')
+        lines_sub = edit_menu.addMenu(tr('Satır İşlemleri'))
         action('move_up', 'Satırı yukarı taşı', 'Alt+Up',
                lambda: self.editor.move_lines(-1) if self.editor else None, lines_sub)
         action('move_down', 'Satırı aşağı taşı', 'Alt+Down',
@@ -510,7 +512,7 @@ class PresentationFeatures:
                lambda: self.signature(self.current, self.editor) if self.current else None, code_menu)
         action('format', 'Kodu biçimlendir', 'Shift+Alt+F', self.format_document, code_menu)
         code_menu.addSeparator()
-        nav_sub = code_menu.addMenu('Gezinme')
+        nav_sub = code_menu.addMenu(tr('Gezinme'))
         action('definition', 'Tanıma git', 'F12', self.definition, nav_sub)
         action('peek_definition', 'Tanıma yerinde bak', 'Alt+F12', self.peek_definition, nav_sub)
         action('refs', 'Kullanıldığı yerleri bul', 'Shift+F12', self.references, nav_sub)
@@ -519,7 +521,7 @@ class PresentationFeatures:
         nav_sub.addSeparator()
         action('back', 'Önceki kod konumu', 'Alt+Left', lambda: self.navigate_history(-1), nav_sub)
         action('forward', 'Sonraki kod konumu', 'Alt+Right', lambda: self.navigate_history(1), nav_sub)
-        refactor_sub = code_menu.addMenu('Refactor ve Import')
+        refactor_sub = code_menu.addMenu(tr('Refactor ve Import'))
         action('rename', 'Sembolü yeniden adlandır…', 'F2', self.rename_symbol, refactor_sub)
         action('extract_variable', 'Seçimi değişkene çıkar…', '', lambda: self.python_refactor('variable'), refactor_sub)
         action('extract_method', 'Seçimi fonksiyona çıkar…', '', lambda: self.python_refactor('method'), refactor_sub)
@@ -528,7 +530,7 @@ class PresentationFeatures:
         action('missing_import', 'Eksik import ekle…', '', self.add_missing_import, refactor_sub)
         action('format_save', 'Kaydederken Python biçimlendir', '',
                self.set_format_on_save, refactor_sub, True).setChecked(self.format_on_save)
-        lint_sub = code_menu.addMenu('Denetim')
+        lint_sub = code_menu.addMenu(tr('Denetim'))
         action('ruff_check', 'Ruff ile denetle', '', lambda: self.run_python_linter('ruff'), lint_sub)
         action('ty_check', 'ty ile tür denetimi yap', '', lambda: self.run_python_linter('ty'), lint_sub)
         code_menu.addSeparator()
@@ -539,7 +541,7 @@ class PresentationFeatures:
         action('debug', 'Debug başlat', 'Ctrl+F5', self.start_debug, run_menu)
         action('stop', 'Durdur', 'Shift+F5', self.stop_execution, run_menu)
         run_menu.addSeparator()
-        debug_sub = run_menu.addMenu('Hata Ayıklama')
+        debug_sub = run_menu.addMenu(tr('Hata Ayıklama'))
         action('continue', 'Devam et', 'F6', lambda: self.debugger.action('continue'), debug_sub)
         action('next', 'Satırı geç', 'F10', lambda: self.debugger.action('next'), debug_sub)
         action('step', 'İçine gir', 'F11', lambda: self.debugger.action('stepIn'), debug_sub)
@@ -559,7 +561,7 @@ class PresentationFeatures:
         action('palette', 'Komut paleti…', 'Ctrl+Shift+P', self.command_palette, view_menu)
         action('settings', 'Ayarlar…', 'Ctrl+,', self.preferences, view_menu)
         view_menu.addSeparator()
-        panels_sub = view_menu.addMenu('Paneller')
+        panels_sub = view_menu.addMenu(tr('Paneller'))
         action('sidebar', 'Kenar panelini aç/kapat', 'Ctrl+B',
                lambda: self.sidebar.setVisible(not self.sidebar.isVisible()), panels_sub)
         action('bottom', 'Alt paneli aç/kapat', 'Ctrl+J',
@@ -567,7 +569,7 @@ class PresentationFeatures:
         action('terminal', 'Terminali aç', 'Ctrl+`', self.show_terminal, panels_sub)
         action('new_terminal', 'Yeni terminal sekmesi', '', self.new_terminal, panels_sub)
         action('git', 'Git değişikliklerini yenile', '', self.refresh_git, panels_sub)
-        editor_sub = view_menu.addMenu('Editör Görünümü')
+        editor_sub = view_menu.addMenu(tr('Editör Görünümü'))
         action('split', 'Editörü böl / birleştir', 'Ctrl+\\', self.toggle_split, editor_sub)
         action('word_wrap', 'Sözcük kaydırma', 'Alt+Z', self.toggle_word_wrap, editor_sub, True).setChecked(self.word_wrap)
         action('inlay_hints', 'Satır içi tip ipuçları', '', self.toggle_inlay_hints, editor_sub, True).setChecked(
@@ -580,7 +582,7 @@ class PresentationFeatures:
         action('zoom_in', 'Yazı tipini büyüt', 'Ctrl+=', lambda: self.adjust_font_size(1), editor_sub)
         action('zoom_out', 'Yazı tipini küçült', 'Ctrl+-', lambda: self.adjust_font_size(-1), editor_sub)
         action('zoom_reset', 'Yazı tipi boyutunu sıfırla', 'Ctrl+0', self.reset_font_size, editor_sub)
-        tabs_sub = view_menu.addMenu('Sekmeler')
+        tabs_sub = view_menu.addMenu(tr('Sekmeler'))
         action('recent_tab', 'Sonraki sekmeye geç', 'Ctrl+Tab', self.cycle_tabs, tabs_sub)
         action('recent_tab_reverse', 'Önceki sekmeye geç', 'Ctrl+Shift+Tab', lambda: self.cycle_tabs(-1), tabs_sub)
 
@@ -592,7 +594,7 @@ class PresentationFeatures:
         action('about', 'Atelier Hakkında…', '', self.show_about, help_menu)
 
         # --- Redesigned Toolbar ---
-        toolbar = QToolBar('Araçlar')
+        toolbar = QToolBar(tr('Araçlar'))
         toolbar.setObjectName('mainToolbar')
         toolbar.setMovable(False)
         toolbar.setIconSize(QSize(16, 16))
@@ -607,7 +609,7 @@ class PresentationFeatures:
 
         def toolbar_action(key, compact=False, primary=False):
             original = self.actions[key]
-            item = QAction(short_names[key], self)
+            item = QAction(tr(short_names[key]), self)
             item.setIcon(original.icon())
             shortcut_text = original.shortcut().toString()
             item.setToolTip(original.text() + (f' ({shortcut_text})' if shortcut_text else ''))
@@ -757,7 +759,7 @@ class PresentationFeatures:
                     act.setIcon(icon(key, color))
                 for button in self.findChildren(QPushButton):
                     if button.property('materialButton'):
-                        button.setIcon(for_text(button.text(), color))
+                        button.setIcon(for_text(button.property('materialIconKey') or button.text(), color))
             self._applied_icon_color = color
         for doc in self.documents:
             self.style_editor(doc.editors[0])
@@ -782,9 +784,9 @@ class PresentationFeatures:
         if self.editor:
             cursor = self.editor.textCursor()
             kind = self.current.language
-            language = {'text': 'Metin', 'javascript': 'JavaScript', 'python': 'Python',
+            language = {'text': tr('Metin'), 'javascript': 'JavaScript', 'python': 'Python',
                         'markdown': 'Markdown'}.get(kind, kind.upper())
-            mode = ' · Büyük dosya modu' if self.current.large_file else ''
+            mode = ' · ' + tr('Büyük dosya modu') if self.current.large_file else ''
             self.position_label.setText(
                 f'{language}{mode}  ·  {cursor.blockNumber() + 1}:{cursor.positionInBlock() + 1}')
 
@@ -796,10 +798,10 @@ class PresentationFeatures:
         doc = self.current
         if not doc:
             return
-        reopen = menu.addAction('Kodlamayla yeniden aç…', self.reload_with_encoding)
+        reopen = menu.addAction(tr('Kodlamayla yeniden aç…'), self.reload_with_encoding)
         reopen.setEnabled(doc.path is not None)
-        menu.addAction('Kodlamayla kaydet…', self.save_with_encoding)
-        endings = menu.addMenu('Satır sonu')
+        menu.addAction(tr('Kodlamayla kaydet…'), self.save_with_encoding)
+        endings = menu.addMenu(tr('Satır sonu'))
         for name in NEWLINES:
             act = endings.addAction(name)
             act.setCheckable(True)

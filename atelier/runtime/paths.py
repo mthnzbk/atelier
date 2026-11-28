@@ -18,6 +18,11 @@ def asset_path(name):
     return application_root() / 'atelier' / 'assets' / name
 
 
+def translations_path(name=''):
+    base = application_root() / 'atelier' / 'translations'
+    return base / name if name else base
+
+
 def worker_script(name):
     if compiled():
         return application_root() / 'support' / name

@@ -1,13 +1,14 @@
 from pathlib import Path
 from PySide6.QtCore import Qt, QEvent
 from PySide6.QtWidgets import QDialog, QVBoxLayout, QLineEdit, QListWidget, QListWidgetItem
+from atelier.i18n import tr
 
 
 class CommandPalette(QDialog):
     def __init__(self, window):
         super().__init__(window)
         self.window = window
-        self.setWindowTitle('Komut paleti')
+        self.setWindowTitle(tr('Komut paleti'))
         self.resize(650, 460)
         self.actions = [action for action in window.actions.values() if not action.isSeparator()]
         try:
@@ -17,7 +18,7 @@ class CommandPalette(QDialog):
             self.tasks = {}
             window.statusBar().showMessage(str(error), 8000)
         layout = QVBoxLayout(self)
-        self.query = QLineEdit(placeholderText='Bir komut arayın…')
+        self.query = QLineEdit(placeholderText=tr('Bir komut arayın…'))
         self.listing = QListWidget()
         layout.addWidget(self.query)
         layout.addWidget(self.listing)

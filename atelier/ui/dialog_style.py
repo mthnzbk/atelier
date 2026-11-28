@@ -1,6 +1,7 @@
 """Consistent spacing and captions for Atelier's dialogs."""
 from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QInputDialog, QMessageBox
+from atelier.i18n import tr
 
 
 BUTTONS = {
@@ -25,9 +26,9 @@ class DialogStyle(QObject):
     def apply(dialog):
         if isinstance(dialog, QInputDialog):
             if dialog.okButtonText().replace('&', '').casefold() == 'ok':
-                dialog.setOkButtonText('Tamam')
+                dialog.setOkButtonText(tr('Tamam'))
             if dialog.cancelButtonText().replace('&', '').casefold() == 'cancel':
-                dialog.setCancelButtonText('İptal')
+                dialog.setCancelButtonText(tr('İptal'))
         elif not isinstance(dialog, QMessageBox):
             if layout := dialog.layout():
                 layout.setContentsMargins(16, 16, 16, 14)
@@ -44,7 +45,7 @@ class DialogStyle(QObject):
             for standard, (original, label) in BUTTONS.items():
                 button = box.button(standard)
                 if button and button.text().replace('&', '').casefold() == original:
-                    button.setText(label)
+                    button.setText(tr(label))
 
 
 def install_dialog_style():

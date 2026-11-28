@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v1.0.0-beta.1)'
+        description: 'Release tag (e.g. v1.0.0-beta.2)'
         required: true
-        default: 'v1.0.0-beta.1'
+        default: 'v1.0.0-beta.2'
 
 permissions:
   contents: write
@@ -145,7 +145,7 @@ jobs:
             ### Öne Çıkan Özellikler
             - **Kod Tamamlama (`ty server` + `Ruff`):** Tür rozetli tamamlama listesi, sağda imza önizlemesi, yanda docstring kartı, `import` virgül/parantez tamamlaması, canlı Ruff lint & `Ctrl+.` hızlı düzeltmeleri, opsiyonel satır içi tip ipuçları (*Inlay Hints*).
             - **Gezinme & Editör:** PyCharm tarzı `Ctrl+Tık` tanıma git, kelime vurgulama, `Ctrl+Shift+L` tüm eşleşmeler, `Alt+Shift+Sağ` akıllı seçim genişletme, eşzamanlı yanıp sönen çoklu imleç, kalıcı `Ctrl+Wheel` yazı boyutu, yerleşik hızlı Python `QSyntaxHighlighter`.
-            - **Proje & Arayüz:** Pure Python / FastAPI / PySide6 Yeni Proje Sihirbazı, Hoş Geldiniz ekranı, Gece/Açık temalar, sıfır bağımlılıklı SVG ikonlar, Yardım menüsü (`F1` kısayollar, araç durumu, Hakkında) ve gömülü çoklu terminal.
+            - **Proje & Arayüz:** Pure Python / FastAPI / PySide6 Yeni Proje Sihirbazı, Hoş Geldiniz ekranı, Gece/Açık temalar, sıfır bağımlılıklı SVG ikonlar, **11 dil desteği** (Qt `.qm` + sistem dili algılama: TR, EN, DE, FR, IT, ES, PT, RU, ZH, JA, KO), Yardım menüsü (`F1` kısayollar, araç durumu, Hakkında) ve gömülü çoklu terminal.
           files: |
             release-assets/Atelier-*
             release-assets/SHA256SUMS.txt

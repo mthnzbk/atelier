@@ -4,6 +4,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QListWidget, QListWidgetItem, QPushButton, QVBoxLayout
+from atelier.i18n import tr
 
 
 class RecentProjectsDialog(QDialog):
@@ -11,20 +12,20 @@ class RecentProjectsDialog(QDialog):
         super().__init__(window)
         self.store = window.recent_projects
         self.selected_path = None
-        self.setWindowTitle("Son projeler")
+        self.setWindowTitle(tr("Son projeler"))
         self.resize(720, 440)
         layout = QVBoxLayout(self)
         self.listing = QListWidget()
-        self.listing.setAccessibleName("Son projeler")
+        self.listing.setAccessibleName(tr("Son projeler"))
         self.listing.itemActivated.connect(self.open_selected)
         layout.addWidget(self.listing)
         row = QHBoxLayout()
         layout.addLayout(row)
-        self.pin_button = self.button(row, "Sabitle", self.toggle_pin)
-        self.forget_button = self.button(row, "Listeden çıkar", self.forget)
+        self.pin_button = self.button(row, tr("Sabitle"), self.toggle_pin)
+        self.forget_button = self.button(row, tr("Listeden çıkar"), self.forget)
         row.addStretch()
-        self.open_button = self.button(row, "Projeyi aç", self.open_selected)
-        self.button(row, "Kapat", self.reject)
+        self.open_button = self.button(row, tr("Projeyi aç"), self.open_selected)
+        self.button(row, tr("Kapat"), self.reject)
         self.listing.currentItemChanged.connect(self.update_buttons)
         self.reload(str(window.root))
 
@@ -40,7 +41,7 @@ class RecentProjectsDialog(QDialog):
         for record in self.store.entries():
             path = Path(record["path"])
             star = "★ " if record["pinned"] else ""
-            missing = " · Klasör bulunamadı" if not path.is_dir() else ""
+            missing = " · " + tr("Klasör bulunamadı") if not path.is_dir() else ""
             item = QListWidgetItem(f"{star}{path.name or path}  ·  {path.parent}{missing}")
             item.setData(Qt.ItemDataRole.UserRole, record)
             item.setToolTip(str(path))
@@ -60,7 +61,7 @@ class RecentProjectsDialog(QDialog):
         self.pin_button.setEnabled(record is not None)
         self.forget_button.setEnabled(record is not None)
         self.open_button.setEnabled(record is not None and Path(record["path"]).is_dir())
-        self.pin_button.setText("Sabitlemeyi kaldır" if record and record["pinned"] else "Sabitle")
+        self.pin_button.setText(tr("Sabitlemeyi kaldır") if record and record["pinned"] else tr("Sabitle"))
 
     def toggle_pin(self):
         if record := self.current_record():

@@ -4,6 +4,7 @@ from PySide6.QtCore import QThread, Signal, Qt, QEvent
 from PySide6.QtWidgets import QDialog, QVBoxLayout, QLineEdit, QListWidget, QListWidgetItem
 from atelier.projects.scan import IGNORED
 from atelier.search.patterns import fuzzy_score
+from atelier.i18n import tr
 
 
 class FileIndex(QThread):
@@ -34,10 +35,10 @@ class QuickOpen(QDialog):
         super().__init__(window)
         self.window = window
         self.paths = []
-        self.setWindowTitle('Hızlı dosya aç · Ctrl+P')
+        self.setWindowTitle(tr('Hızlı dosya aç') + ' · Ctrl+P')
         self.resize(740, 500)
         layout = QVBoxLayout(self)
-        self.query = QLineEdit(placeholderText='Dosya adı veya yolun birkaç harfi…')
+        self.query = QLineEdit(placeholderText=tr('Dosya adı veya yolun birkaç harfi…'))
         self.listing = QListWidget()
         layout.addWidget(self.query)
         layout.addWidget(self.listing)

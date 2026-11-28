@@ -323,7 +323,7 @@ class NewFeaturesTests(unittest.TestCase):
                 # Ctrl+Hover identifier span & Help dialogs & 1.0 beta version
                 from atelier.version import APP_VERSION
                 from atelier.ui.help_dialogs import AboutDialog, ShortcutsDialog
-                self.assertEqual('1.0.0-beta.1', APP_VERSION)
+                self.assertEqual('1.0.0-beta.2', APP_VERSION)
                 ed.setPlainText('from pathlib import Path\nvalue = Path("x")\n')
                 pt = ed.cursorRect(ed.textCursor()).center()
                 self.assertIsNone(ed._identifier_span_at(pt))  # `from` is a keyword
@@ -408,6 +408,65 @@ class NewFeaturesTests(unittest.TestCase):
                     doc.editor.document().setModified(False)
                 window.close()
                 window.deleteLater()
+                self.app.processEvents()
+
+    def test_qt_translations_all_11_languages_and_system_locale(self):
+        from PySide6.QtCore import QSettings, QTranslator
+        from atelier.i18n import LANGUAGE_CODES, install_language, resolve_language, tr
+        from atelier.runtime.paths import translations_path
+        from atelier.app.window import Window
+
+        # System locale auto-detection across all 11 supported languages + fallback to English
+        self.assertEqual('tr', resolve_language('auto', 'tr_TR'))
+        self.assertEqual('en', resolve_language('auto', 'en_US'))
+        self.assertEqual('de', resolve_language('auto', 'de_DE'))
+        self.assertEqual('fr', resolve_language('auto', 'fr_FR'))
+        self.assertEqual('it', resolve_language('auto', 'it_IT'))
+        self.assertEqual('es', resolve_language('auto', 'es_ES'))
+        self.assertEqual('pt', resolve_language('auto', 'pt_BR'))
+        self.assertEqual('ru', resolve_language('auto', 'ru_RU'))
+        self.assertEqual('zh', resolve_language('auto', 'zh_CN'))
+        self.assertEqual('ja', resolve_language('auto', 'ja_JP'))
+        self.assertEqual('ko', resolve_language('auto', 'ko_KR'))
+        self.assertEqual('en', resolve_language('auto', 'sv_SE'))
+        self.assertEqual('de', resolve_language('de', 'tr_TR'))
+
+        # Verify every compiled .qm pack loads cleanly and translates key menu labels
+        expected_file_menu = {
+            'en': 'File', 'de': 'Datei', 'fr': 'Fichier', 'it': 'File',
+            'es': 'Archivo', 'pt': 'Arquivo', 'ru': 'Файл',
+            'zh': '文件', 'ja': 'ファイル', 'ko': '파일',
+        }
+        self.assertEqual(11, len(LANGUAGE_CODES))
+        for code, expected in expected_file_menu.items():
+            qm_path = translations_path(f'atelier_{code}.qm')
+            self.assertTrue(qm_path.is_file(), f'Missing compiled translation pack: {qm_path}')
+            translator = QTranslator()
+            self.assertTrue(translator.load(str(qm_path)), f'Failed to load {qm_path}')
+            self.assertEqual(expected, translator.translate('Atelier', 'Dosya'))
+            self.assertNotEqual('Yardım', translator.translate('Atelier', 'Yardım'))
+
+        # Live Window launched with English preference renders full translated UI
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            settings = QSettings(str(root / 'settings.ini'), QSettings.Format.IniFormat)
+            settings.setValue('language', 'en')
+            with patch.object(Window, 'read_project_trust', return_value=False):
+                window = Window(root=root, settings=settings)
+            try:
+                self.assertEqual('en', window.active_language)
+                self.assertEqual('File', tr('Dosya'))
+                menu_titles = [act.text() for act in window.menuBar().actions()]
+                self.assertEqual(['File', 'Edit', 'Code', 'Run', 'View', 'Help'], menu_titles)
+                sidebar_tabs = [window.sidebar.tabText(i) for i in range(window.sidebar.count())]
+                self.assertEqual(['Files', 'Search', 'Git'], sidebar_tabs)
+                self.assertIn('Test Release', window.windowTitle())
+            finally:
+                for doc in window.documents:
+                    doc.editor.document().setModified(False)
+                window.close()
+                window.deleteLater()
+                install_language(self.app, 'tr')
                 self.app.processEvents()
 
 

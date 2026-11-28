@@ -4,21 +4,22 @@ from PySide6.QtCore import QEvent, QTimer, Qt
 from PySide6.QtWidgets import QDialog, QVBoxLayout, QLineEdit, QListWidget, QListWidgetItem, QLabel, QPushButton
 from atelier.runtime.tasks import TaskWorker
 from atelier.search.patterns import fuzzy_score
+from atelier.i18n import tr
 
 
 class SymbolSearch(QDialog):
     def __init__(self, window):
         super().__init__(window)
         self.window, self.root, self.rows = window, window.root, []
-        self.setWindowTitle('Projede sembol ara · Ctrl+T')
+        self.setWindowTitle(tr('Projede sembol ara') + ' · Ctrl+T')
         self.resize(820, 530)
         layout = QVBoxLayout(self)
-        self.query = QLineEdit(placeholderText='Fonksiyon, sınıf veya Class.method…')
-        self.listing, self.status = QListWidget(), QLabel('Proje taranıyor…')
+        self.query = QLineEdit(placeholderText=tr('Fonksiyon, sınıf veya Class.method…'))
+        self.listing, self.status = QListWidget(), QLabel(tr('Proje taranıyor…'))
         layout.addWidget(self.query)
         layout.addWidget(self.listing)
         layout.addWidget(self.status)
-        cancel = QPushButton('Taramayı durdur')
+        cancel = QPushButton(tr('Taramayı durdur'))
         layout.addWidget(cancel)
         self.timer = QTimer(self, singleShot=True, interval=100)
         self.query.textChanged.connect(lambda _: self.timer.start())

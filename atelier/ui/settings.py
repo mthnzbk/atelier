@@ -1,18 +1,19 @@
 import json
 import shlex
 import shutil
-from PySide6.QtWidgets import (QDialog, QVBoxLayout, QTabWidget, QWidget, QFormLayout, QCheckBox, QSpinBox, QLineEdit,
+from PySide6.QtWidgets import (QApplication, QDialog, QVBoxLayout, QTabWidget, QWidget, QFormLayout, QCheckBox, QSpinBox, QLineEdit,
                                QComboBox, QDialogButtonBox, QTreeWidget, QTreeWidgetItem, QKeySequenceEdit, QFontComboBox, QLabel, QPushButton, QScrollArea, QFrame)
 from PySide6.QtGui import QFont
 from PySide6.QtCore import QSize
 from atelier.ui.theme import PALETTES
+from atelier.i18n import SUPPORTED_LANGUAGES, install_language, tr
 
 
 class SettingsDialog(QDialog):
     def __init__(self, window):
         super().__init__(window)
         self.window = window
-        self.setWindowTitle('Ayarlar')
+        self.setWindowTitle(tr('Ayarlar'))
         self.resize(760, 530)
         layout = QVBoxLayout(self)
         tabs = QTabWidget()
@@ -26,11 +27,11 @@ class SettingsDialog(QDialog):
             scroll.setFrameShape(QFrame.Shape.NoFrame)
             scroll.setWidgetResizable(True)
             scroll.setWidget(widget)
-            tabs.addTab(scroll, title)
+            tabs.addTab(scroll, tr(title))
             return form
 
         def check(form, label, value):
-            widget = QCheckBox(label)
+            widget = QCheckBox(tr(label))
             widget.setChecked(value)
             form.addRow(widget)
             return widget
@@ -40,7 +41,7 @@ class SettingsDialog(QDialog):
             widget.setMaximumWidth(125)
             widget.setRange(low, high)
             widget.setValue(value)
-            form.addRow(label, widget)
+            form.addRow(tr(label), widget)
             return widget
         editor = page('Editör')
         self.indent = spin(editor, 'Girinti genişliği', window.tab_width, 2, 8)
@@ -53,21 +54,31 @@ class SettingsDialog(QDialog):
             window.restore_enabled)
         self.recovery = check(editor, 'Otomatik kurtarma', window.autorecovery_enabled)
         look = page('Görünüm')
+        self.language = QComboBox()
+        current_lang = getattr(window, 'language_pref', window.settings.value('language', 'auto', type=str) or 'auto')
+        for code, native_name in SUPPORTED_LANGUAGES:
+            label = tr(native_name) if code == 'auto' else native_name
+            self.language.addItem(label, code)
+        lang_idx = self.language.findData(current_lang)
+        self.language.setCurrentIndex(lang_idx if lang_idx >= 0 else 0)
+        look.addRow(tr('Dil'), self.language)
         self.theme = QComboBox()
-        self.theme.addItems(PALETTES)
-        self.theme.setCurrentText(window.theme)
-        look.addRow('Tema', self.theme)
+        for theme_key in PALETTES:
+            self.theme.addItem(tr(theme_key), theme_key)
+        theme_idx = self.theme.findData(window.theme)
+        self.theme.setCurrentIndex(theme_idx if theme_idx >= 0 else 0)
+        look.addRow(tr('Tema'), self.theme)
         self.family = QFontComboBox()
         self.family.setCurrentFont(QFont(window.font_family))
-        look.addRow('Yazı tipi', self.family)
+        look.addRow(tr('Yazı tipi'), self.family)
         self.size = spin(look, 'Yazı boyutu', window.font_size, 9, 28)
         self.guide = check(look, 'Yalnızca etkin bloğun kılavuzu', window.active_guide)
         self.minimap = check(look, 'Minimap', window.minimap_visible)
         python = page('Python')
-        python.addRow(QLabel('Bu proje: ' + str(window.root)))
+        python.addRow(QLabel(tr('Bu proje: ') + str(window.root)))
         self.interpreter = QLineEdit(window.interpreter)
-        python.addRow('Python yolu', self.interpreter)
-        manage = QPushButton('Python ortamını seç / oluştur…')
+        python.addRow(tr('Python yolu'), self.interpreter)
+        manage = QPushButton(tr('Python ortamını seç / oluştur…'))
 
         def open_environments():
             window.manage_python()
@@ -75,7 +86,7 @@ class SettingsDialog(QDialog):
         manage.clicked.connect(open_environments)
         python.addRow(manage)
         self.args = QLineEdit(window.run_args)
-        python.addRow('Çalıştırma argümanları', self.args)
+        python.addRow(tr('Çalıştırma argümanları'), self.args)
         self.refresh_terminal = check(python, 'Python değişince boşta olan terminali yenile',
                                       window.refresh_idle_terminal)
         self.format_save = check(python, 'Kaydederken Python biçimlendir (Ruff)', window.format_on_save)
@@ -86,16 +97,16 @@ class SettingsDialog(QDialog):
         self.import_save = check(python, 'Kaydederken importları düzenle (Ruff)', window.save_imports)
         self.trim_save = check(python, 'Satır sonundaki boşlukları temizle', window.save_trim)
         self.newline_save = check(python, 'Dosya sonuna satır sonu ekle', window.save_final_newline)
-        python.addRow(QLabel('Kayıt işlemleri bu proje için saklanır.'))
+        python.addRow(QLabel(tr('Kayıt işlemleri bu proje için saklanır.')))
         git = page('Git')
         self.git_enabled = check(git, 'Git etkin', window.git_enabled)
         self.git_path = QLineEdit(window.git_executable)
         self.git_path.setPlaceholderText(shutil.which('git') or 'git')
-        git.addRow('Git yolu (boş: PATH)', self.git_path)
+        git.addRow(tr('Git yolu (boş: PATH)'), self.git_path)
         self.git_interval = spin(git, 'Yenileme aralığı (saniye)', window.git_interval, 2, 120)
         shortcuts = QTreeWidget()
-        shortcuts.setHeaderLabels(['İşlem', 'Kısayol'])
-        tabs.addTab(shortcuts, 'Kısayollar')
+        shortcuts.setHeaderLabels([tr('İşlem'), tr('Kısayol')])
+        tabs.addTab(shortcuts, tr('Kısayollar'))
         self.keys = {}
         for key, action in window.actions.items():
             item = QTreeWidgetItem(shortcuts, [action.text(), ''])
@@ -118,7 +129,7 @@ class SettingsDialog(QDialog):
         from atelier.projects.environments import valid_python_path
         entered = self.interpreter.text().strip()
         if entered and not valid_python_path(entered):
-            w.message('Python yolu bulunamadı.')
+            w.message(tr('Python yolu bulunamadı.'))
             return
         try:
             shlex.split(self.args.text())
@@ -129,7 +140,7 @@ class SettingsDialog(QDialog):
         for key, edit in self.keys.items():
             value = edit.keySequence().toString()
             if value and value in seen:
-                w.message('Çakışan kısayol: ' + value)
+                w.message(tr('Çakışan kısayol: ') + value)
                 return
             if value:
                 seen[value] = key
@@ -146,8 +157,15 @@ class SettingsDialog(QDialog):
         else:
             for doc in w.documents:
                 w.request_inlay_hints(doc)
-        w.theme, w.font_family, w.font_size = self.theme.currentText(
-        ), self.family.currentFont().family(), self.size.value()
+        prev_lang = getattr(w, 'language_pref', 'auto')
+        new_lang = self.language.currentData() or 'auto'
+        language_changed = new_lang != prev_lang
+        w.language_pref = new_lang
+        w.settings.setValue('language', new_lang)
+        if language_changed:
+            w.active_language = install_language(QApplication.instance(), new_lang)
+        theme_key = self.theme.currentData() or self.theme.currentText()
+        w.theme, w.font_family, w.font_size = theme_key, self.family.currentFont().family(), self.size.value()
         w.active_guide, w.minimap_visible = self.guide.isChecked(), self.minimap.isChecked()
         previous = w.interpreter
         if entered != previous:
@@ -183,4 +201,7 @@ class SettingsDialog(QDialog):
         if changed:
             w.start_lsp()
         w.refresh_git()
+        w.settings.sync()
+        if language_changed:
+            w.message(tr('Dil değişikliği kaydedildi. Tüm menü ve panellerin güncellenmesi için Atelier’i yeniden başlatın.'))
         self.accept()

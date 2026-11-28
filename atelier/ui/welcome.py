@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
 from atelier.runtime.paths import asset_path
 from atelier.ui.icons import icon
 from atelier.version import APP_STAGE, APP_VERSION
+from atelier.i18n import tr
 
 
 class WelcomeView(QWidget):
@@ -44,11 +45,11 @@ class WelcomeView(QWidget):
         title_font = QFont('Segoe UI', 16)
         title_font.setBold(True)
         title.setFont(title_font)
-        subtitle = QLabel(f'{APP_STAGE} · Hızlı, sade, ty + Ruff destekli Python geliştirme ortamı')
+        subtitle = QLabel(f'{tr(APP_STAGE)} · {tr("Hızlı, sade, ty + Ruff destekli Python geliştirme ortamı")}')
         titles.addWidget(title)
         titles.addWidget(subtitle)
         header.addLayout(titles, 1)
-        back_btn = QPushButton('Editöre dön')
+        back_btn = QPushButton(tr('Editöre dön'))
         back_btn.setProperty('compactButton', True)
         back_btn.clicked.connect(window.hide_welcome)
         header.addWidget(back_btn)
@@ -60,7 +61,7 @@ class WelcomeView(QWidget):
 
         left = QVBoxLayout()
         left.setSpacing(8)
-        left_title = QLabel('Başlangıç')
+        left_title = QLabel(tr('Başlangıç'))
         lt_font = QFont('Segoe UI', 10)
         lt_font.setBold(True)
         left_title.setFont(lt_font)
@@ -73,7 +74,7 @@ class WelcomeView(QWidget):
             ('new', 'Yeni Python Dosyası', False, window.new),
             ('open', 'Dosya Aç…', False, window.open),
         ]:
-            btn = QPushButton(label)
+            btn = QPushButton(tr(label))
             btn.setIcon(icon(key, window.theme_icon_color()))
             btn.setMinimumHeight(34)
             btn.setStyleSheet('text-align: left; padding: 6px 12px;')
@@ -84,7 +85,7 @@ class WelcomeView(QWidget):
             self.action_buttons.append((key, btn))
 
         left.addSpacing(10)
-        tips_title = QLabel('Temel Kısayollar')
+        tips_title = QLabel(tr('Temel Kısayollar'))
         tips_title.setFont(lt_font)
         left.addWidget(tips_title)
         tips = QGridLayout()
@@ -92,24 +93,24 @@ class WelcomeView(QWidget):
         tips.setVerticalSpacing(5)
         for row, (shortcut, desc) in enumerate([
             ('Ctrl+Space', 'Kod tamamlama & docstring'),
-            ('Ctrl+Tık / F12', 'Tanıma git'),
+            (tr('Ctrl+Tık') + ' / F12', 'Tanıma git'),
             ('Ctrl+P', 'Hızlı dosya aç'),
             ('Ctrl+Shift+P', 'Komut paleti'),
             ('F5 / Ctrl+F5', 'Çalıştır / Debug'),
-            ('Ctrl+Wheel', 'Yazı boyutu büyüt / küçült'),
+            (tr('Ctrl+Tekerlek'), 'Yazı boyutu büyüt / küçült'),
         ]):
             badge = QLabel(shortcut)
             badge.setObjectName('badge')
             badge.setFont(QFont('Consolas', 8))
             tips.addWidget(badge, row, 0)
-            tips.addWidget(QLabel(desc), row, 1)
+            tips.addWidget(QLabel(tr(desc)), row, 1)
         left.addLayout(tips)
         left.addStretch(1)
         columns.addLayout(left, 4)
 
         right = QVBoxLayout()
         right.setSpacing(8)
-        right_title = QLabel('Son Projeler')
+        right_title = QLabel(tr('Son Projeler'))
         right_title.setFont(lt_font)
         right.addWidget(right_title)
         self.recent_list = QListWidget()
@@ -147,7 +148,7 @@ class WelcomeView(QWidget):
             item.setToolTip(str(path))
             self.recent_list.addItem(item)
         if self.recent_list.count() == 0:
-            empty = QListWidgetItem('Henüz açılmış proje yok')
+            empty = QListWidgetItem(tr('Henüz açılmış proje yok'))
             empty.setFlags(Qt.ItemFlag.NoItemFlags)
             self.recent_list.addItem(empty)
 
